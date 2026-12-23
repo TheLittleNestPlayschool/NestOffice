@@ -100,3 +100,24 @@ html,body{margin:0;min-height:100%;background:light-dark(#f4f6f5,#17201e);color-
 @media(max-width:820px){#nestoffice .dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr));}#nestoffice .shell{grid-template-columns:170px minmax(0,1fr)}#nestoffice .content{padding:12px}}
 @media(max-width:530px){#nestoffice .shell{display:block}#nestoffice .dashboard-grid{gap:8px}#nestoffice .dashboard-grid .tile{padding:9px}#nestoffice .dashboard-grid .tileactions{justify-content:space-between}#nestoffice .dashboard-grid .tiletitle{font-size:12px}#nestoffice .dashboard-grid .link{font-size:11px}#nestoffice header{height:45px}}
 @media(max-width:360px){#nestoffice .dashboard-grid{grid-template-columns:1fr}}
+
+/* Head Office authentication */
+#nestoffice [hidden]{display:none!important}
+#nestoffice .auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px}
+#nestoffice .auth-card{width:min(100%,380px);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:28px;box-shadow:0 8px 35px rgba(25,54,43,.07)}
+#nestoffice .auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:22px}
+#nestoffice .auth-brand .brandmark{width:42px;height:42px}
+#nestoffice .auth-brand .name{font-size:22px}
+#nestoffice .auth-card h1{font-size:20px;margin-bottom:18px}
+#nestoffice .auth-form{display:grid;gap:14px}
+#nestoffice .auth-field{display:grid;gap:5px;font-size:12px;font-weight:650}
+#nestoffice .auth-field input{width:100%;min-height:40px;padding:9px 11px;font:inherit;font-size:14px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;outline-offset:2px}
+#nestoffice .auth-field input:focus{border-color:var(--accent)}
+#nestoffice .auth-form .primary{min-height:40px;width:100%;font-size:13px}
+#nestoffice .auth-form .primary:disabled{opacity:.65;cursor:wait}
+#nestoffice .auth-error{color:light-dark(#b42318,#ffaca6);font-size:12px;line-height:1.4}
+#nestoffice .profile{min-width:0}
+#nestoffice .profile-name{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nestoffice .signout{display:inline-flex;align-items:center;gap:5px;color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;white-space:nowrap}
+#nestoffice .signout:hover{color:var(--accent);border-color:var(--accent)}
+@media(max-width:530px){#nestoffice .profile-name{max-width:80px}#nestoffice .profile .avatar{display:none}#nestoffice .signout{padding:5px 6px}#nestoffice .auth-card{padding:22px}#nestoffice .crumb{gap:4px}#nestoffice .crumb>span{display:none}}
