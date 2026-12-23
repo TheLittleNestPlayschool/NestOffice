@@ -121,3 +121,62 @@ html,body{margin:0;min-height:100%;background:light-dark(#f4f6f5,#17201e);color-
 #nestoffice .signout{display:inline-flex;align-items:center;gap:5px;color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;white-space:nowrap}
 #nestoffice .signout:hover{color:var(--accent);border-color:var(--accent)}
 @media(max-width:530px){#nestoffice .profile-name{max-width:80px}#nestoffice .profile .avatar{display:none}#nestoffice .signout{padding:5px 6px}#nestoffice .auth-card{padding:22px}#nestoffice .crumb{gap:4px}#nestoffice .crumb>span{display:none}}
+
+/* Franchise workspace */
+#nestoffice .franchise-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+#nestoffice .franchise-top h1{font-size:22px;margin:0 0 4px}
+#nestoffice .franchise-tabs{display:flex;gap:5px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:9px;margin-bottom:13px}
+#nestoffice .franchise-tabs button{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:6px;font-size:12px;font-weight:650;color:var(--sub)}
+#nestoffice .franchise-tabs button[aria-current="page"]{background:var(--soft);color:var(--accent)}
+#nestoffice .franchise-tabs button:hover{background:var(--soft);color:var(--accent)}
+#nestoffice .franchise-tabs svg{width:14px;height:14px;flex:none}
+#nestoffice .franchise-summary{display:grid;grid-template-columns:minmax(230px,1.25fr) repeat(3,minmax(125px,1fr));background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0 0 13px}
+#nestoffice .franchise-summary>div{padding:11px 14px;border-right:1px solid var(--line);min-width:0}
+#nestoffice .franchise-summary>div:last-child{border:0}
+#nestoffice .franchise-summary .metric-label{font-size:11px;font-weight:600;color:var(--sub);margin:0 0 3px}
+#nestoffice .franchise-summary .metric-value{font-size:17px;font-weight:750;line-height:1.25;overflow-wrap:anywhere}
+#nestoffice .franchise-summary .progress-track{height:5px;background:var(--line);border-radius:10px;margin-top:7px;overflow:hidden}
+#nestoffice .franchise-summary .progress-fill{height:100%;background:var(--accent);border-radius:10px}
+#nestoffice .franchise-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--sub);margin:0 0 10px}
+#nestoffice .setup-state{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--sub)}
+#nestoffice .setup-state::before{content:'';width:8px;height:8px;flex:none;border-radius:50%;background:light-dark(#c7d0cb,#83958b);border:1px solid light-dark(#9eada4,#97a69e)}
+#nestoffice .setup-state.complete::before{background:#2b9a62;border-color:#2b9a62}
+#nestoffice .setup-state.partial::before{background:#e1a436;border-color:#e1a436}
+#nestoffice .setup-state.issue::before{background:#d34e4a;border-color:#d34e4a}
+#nestoffice .setup-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#nestoffice button.setup-card{display:flex;flex-direction:column;gap:9px;align-items:stretch;text-align:left;min-width:0;min-height:100px;padding:11px 12px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+#nestoffice button.setup-card:hover{border-color:var(--accent);background:var(--soft)}
+#nestoffice .setup-card .tilehead{gap:7px;min-height:27px}
+#nestoffice .setup-card .tileicon{width:27px;height:27px;border-radius:6px}
+#nestoffice .setup-card .tiletitle{font-size:13px;line-height:1.2}
+#nestoffice .setup-card .setup-desc{font-size:11px;color:var(--sub);line-height:1.35}
+#nestoffice .setup-card .setup-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:6px;border-top:1px solid var(--line)}
+#nestoffice .setup-card .setup-foot svg{width:14px;height:14px;color:var(--accent)}
+#nestoffice .franchise-notice{font-size:11px;color:var(--sub);line-height:1.45;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:10px 0}
+#nestoffice .franchise-notice.saved{color:var(--accent);background:var(--soft)}
+#nestoffice .franchise-form{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:15px;max-width:1000px}
+#nestoffice .franchise-form .form-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#nestoffice .franchise-form label.field{display:grid;gap:4px;font-size:12px;font-weight:650;min-width:0}
+#nestoffice .franchise-form .field.wide{grid-column:1/-1}
+#nestoffice .franchise-form input:not([type=checkbox]),#nestoffice .franchise-form select,#nestoffice .franchise-form textarea,#nestoffice .franchise-filter{font:inherit;min-height:35px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;color:var(--ink);background:var(--surface);width:100%;box-sizing:border-box}
+#nestoffice .franchise-form textarea{min-height:74px;resize:vertical}
+#nestoffice .franchise-form .check-field{display:flex;align-items:center;gap:7px;min-height:35px}
+#nestoffice .franchise-form .repeat-row{border:1px solid var(--line);border-radius:7px;padding:12px;margin-bottom:9px}
+#nestoffice .franchise-form .repeat-head{display:flex;justify-content:space-between;align-items:center;margin:0 0 8px;font-size:12px;font-weight:700}
+#nestoffice .franchise-form .remove-row{color:var(--sub);font-size:11px}
+#nestoffice .franchise-form .form-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+#nestoffice .franchise-form .primary:disabled,#nestoffice .franchise-form .outline:disabled{opacity:.5;cursor:not-allowed}
+#nestoffice .franchise-list{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#nestoffice .franchise-list table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}
+#nestoffice .franchise-list th{font-size:11px;color:var(--sub);font-weight:650;background:var(--bg);padding:10px 12px}
+#nestoffice .franchise-list td{padding:12px;border-top:1px solid var(--line)}
+#nestoffice .franchise-list .empty-state{color:var(--sub);text-align:center;padding:25px 12px}
+#nestoffice .validation-list{display:grid;gap:1px}
+#nestoffice .validation-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);font-size:12px}
+#nestoffice .validation-row:last-child{border:0}
+#nestoffice .validation-row .setup-state{margin-left:auto;white-space:nowrap}
+#nestoffice .schedule-preview{font-size:12px;line-height:1.5;color:var(--sub);background:var(--bg);padding:9px 10px;border-radius:6px;margin:12px 0}
+@media(max-width:1120px){#nestoffice .setup-grid{grid-template-columns:repeat(3,minmax(0,1fr))}#nestoffice .franchise-summary{grid-template-columns:repeat(2,minmax(0,1fr))}#nestoffice .franchise-summary>div:nth-child(2){border-right:0}#nestoffice .franchise-summary>div:nth-child(-n+2){border-bottom:1px solid var(--line)}}
+@media(max-width:820px){#nestoffice .setup-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:530px){#nestoffice .franchise-form .form-fields{grid-template-columns:1fr}#nestoffice .franchise-summary>div{padding:9px}#nestoffice .franchise-summary .metric-value{font-size:15px}#nestoffice .franchise-top h1{font-size:20px}#nestoffice .franchise-list{overflow-x:auto}#nestoffice .franchise-list table{min-width:470px}}
+@media(max-width:360px){#nestoffice .setup-grid{grid-template-columns:1fr}}
