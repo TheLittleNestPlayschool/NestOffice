@@ -17,6 +17,139 @@ const modules=[
 ];
 const icon=n=>'<i data-lucide="'+n+'" aria-hidden="true"></i>';
 const nav=root.querySelector('nav'), content=root.querySelector('#no-content'), crumb=root.querySelector('#no-crumb');
+
+const API_BASE = 'https://x58r-xped-p4y6.n7e.xano.io/api:IhWKdTMg';
+const SESSION_MS = 8 * 60 * 60 * 1000;
+let session = null;
+let expiryTimer = null;
+
+const shell = root.querySelector('.shell');
+const profile = root.querySelector('.profile');
+const status = root.querySelector('.status');
+const loginScreen = document.createElement('section');
+loginScreen.className = 'auth-screen';
+loginScreen.innerHTML = `
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="brandmark"><i data-lucide="house" aria-hidden="true"></i></div>
+      <div><div class="name">NestOffice</div><div class="tag">THE LITTLE NEST PLAYSCHOOL</div></div>
+    </div>
+    <h1>Head Office Sign In</h1>
+    <form class="auth-form">
+      <label class="auth-field">Email
+        <input name="email" type="email" autocomplete="username" required>
+      </label>
+      <label class="auth-field">Password
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <div class="auth-error" role="alert" hidden></div>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+  </div>`;
+root.prepend(loginScreen);
+const loginForm = loginScreen.querySelector('form');
+const loginEmail = loginForm.elements.namedItem('email');
+const loginPassword = loginForm.elements.namedItem('password');
+const loginButton = loginForm.querySelector('button');
+const loginError = loginForm.querySelector('.auth-error');
+shell.hidden = true;
+
+function showLogin(message='') {
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  session = null;
+  shell.hidden = true;
+  content.replaceChildren();
+  profile.replaceChildren();
+  loginScreen.hidden = false;
+  loginForm.reset();
+  loginError.textContent = message;
+  loginError.hidden = !message;
+  loginButton.disabled = false;
+  loginButton.textContent = 'Sign in';
+  icons();
+  loginEmail.focus();
+}
+
+function ensureSession() {
+  if (!session) return false;
+  if (Date.now() >= session.expiresAt) {
+    showLogin('Your session has expired. Please sign in again.');
+    return false;
+  }
+  return true;
+}
+
+async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
+  const headers = {Accept: 'application/json'};
+  if (authenticated) {
+    if (!ensureSession()) throw new Error('Please sign in again.');
+    headers.Authorization = 'Bearer ' + session.token;
+  }
+  if (data !== undefined) headers['Content-Type'] = 'application/json';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(API_BASE + '/' + path, {
+      method, headers, credentials: 'omit', signal: controller.signal,
+      body: data === undefined ? undefined : JSON.stringify(data)
+    });
+    if (!response.ok) {
+      if (authenticated && response.status === 401) showLogin('Please sign in again.');
+      const error = new Error('API request failed');
+      error.status = response.status;
+      throw error;
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function showDashboard(result) {
+  session = {token: result.authToken, user: result.user, expiresAt: Date.now() + SESSION_MS};
+  clearTimeout(expiryTimer);
+  expiryTimer = setTimeout(() => ensureSession(), SESSION_MS);
+  loginForm.reset();
+  loginScreen.hidden = true;
+  shell.hidden = false;
+  profile.innerHTML = '<span class="avatar"><i data-lucide="user-round" aria-hidden="true"></i></span><span class="profile-name"></span><button type="button" class="signout" data-action="signout"><i data-lucide="log-out" aria-hidden="true"></i>Sign out</button>';
+  profile.querySelector('.profile-name').textContent = String(session.user.name || session.user.email || 'Head Office');
+  status.textContent = 'Signed in · Modules pending';
+  dashboard();
+}
+
+loginForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (loginButton.disabled) return;
+  loginError.hidden = true;
+  loginButton.disabled = true;
+  loginButton.textContent = 'Signing in…';
+  try {
+    const result = await requestAPI('no_login', {
+      method: 'POST',
+      data: {email: loginEmail.value.trim(), password: loginPassword.value},
+      authenticated: false
+    });
+    if (typeof result?.authToken !== 'string' || !result.authToken || !result.user?.id) {
+      throw new Error('Invalid login response');
+    }
+    showDashboard(result);
+  } catch (error) {
+    loginError.textContent = [400,401,403].includes(error.status)
+      ? 'Invalid email or password.'
+      : 'Unable to sign in. Please try again.';
+    loginError.hidden = false;
+    loginPassword.value = '';
+    loginPassword.focus();
+  } finally {
+    loginButton.disabled = false;
+    loginButton.textContent = 'Sign in';
+  }
+});
+
+document.addEventListener('visibilitychange', () => { if (session) ensureSession(); });
+
 const steps=['Franchise information','Ownership & agreement','Programs & pricing','Sessions & capacity','Financial configuration','Teachers & staff','Application accounts','Facebook & advertising','Curriculum & calendar','Review & activate'];
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
 function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
@@ -26,6 +159,6 @@ function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forE
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function modulePage(name){const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
 function operation(op,m){setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">'+(op==='Add Franchise'?'Complete branch setup':'Management operation')+'</p></div></div>'+(op==='Add Franchise'?'<div class="panel"><h2>Franchise setup</h2>'+steps.map((x,i)=>'<div class="step"><span class="stepnum">'+(i+1)+'</span><span>'+x+'</span></div>').join('')+'</div>':'')+'<div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
-root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
-dashboard();
+root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
+showLogin();
 })();
