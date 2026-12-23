@@ -58,6 +58,7 @@ function showLogin(message='') {
   clearTimeout(expiryTimer);
   expiryTimer = null;
   session = null;
+  franchiseDraft = null;
   shell.hidden = true;
   content.replaceChildren();
   profile.replaceChildren();
@@ -150,15 +151,214 @@ loginForm.addEventListener('submit', async event => {
 
 document.addEventListener('visibilitychange', () => { if (session) ensureSession(); });
 
-const steps=['Franchise information','Ownership & agreement','Programs & pricing','Sessions & capacity','Financial configuration','Teachers & staff','Application accounts','Facebook & advertising','Curriculum & calendar','Review & activate'];
+
+/* Franchise setup workspace — preview only until its data endpoints are connected. */
+let franchiseDraft = null;
+const field = (key,label,type='text',required=false,options=[]) => ({key,label,type,required,options});
+const cards = [
+  {key:'information',title:'Franchise Information',icon:'building-2',desc:'Branch name, business status and opening date.',fields:[field('name','Franchise name','text',true),field('status','Business status','select',true,['Planning','Under construction','Active','Inactive','Closed']),field('opening_date','Opening date','date',true)]},
+  {key:'owners',title:'Owners & Contacts',icon:'contact-round',desc:'Franchise owners and contact details.',repeat:'Owner / contact',fields:[field('name','Full name','text',true),field('phone','Phone','tel',true),field('email','Email','email',true)]},
+  {key:'location',title:'Location & Directions',icon:'map-pin',desc:'Address, landmarks and Google Maps.',fields:[field('address','Full address','textarea',true),field('landmark','Landmark / directions','textarea'),field('maps','Google Maps URL','url',true)]},
+  {key:'programs',title:'Programs & Tuition',icon:'book-open',desc:'Programs, pricing and session lengths.',repeat:'Program',fields:[field('program','Program','select',true,['Playschool','Childcare','Other']),field('tuition','Tuition (PHP)','number',true),field('sessions','Sessions per package','number'),field('duration','Session length (minutes)','number',true)]},
+  {key:'financial',title:'Financial Settings',icon:'wallet',desc:'Royalties and maintenance fees.',fields:[field('royalty','Royalty (%)','number',true),field('maintenance','Monthly maintenance fee (PHP)','number',true)]},
+  {key:'schedules',title:'Classroom Schedules',icon:'calendar-days',desc:'Time slots, actual classes and enrollment combinations.',repeat:'Time slot',fields:[field('start','Start time','time',true),field('end','End time','time',true),field('mwf_capacity','MWF capacity','number',true),field('tths_capacity','TThS capacity','number',true)]},
+  {key:'teachers',title:'Teachers & Staff',icon:'contact',desc:'Teacher records and branch assignments.',repeat:'Teacher / staff',fields:[field('name','Name','text',true),field('position','Position','text',true),field('start_date','Start date','date')]},
+  {key:'accounts',title:'Application Accounts',icon:'users-round',desc:'Staff and franchise application accounts.',repeat:'Account',fields:[field('application','Application','select',true,['NestGuide','NestHub','Ads Journey']),field('name','Account holder','text',true),field('email','Email / login identifier','text',true)]},
+  {key:'families',title:'Parents & Students',icon:'graduation-cap',desc:'Parent registration and enrollments.',repeat:'Family / enrollment',fields:[field('parent','Parent name','text',true),field('student','Student name','text',true),field('start_date','Enrollment start date','date'),field('schedule','Preferred enrollment schedule','text',true)]},
+  {key:'curriculum',title:'Curriculum & Calendar',icon:'calendar-range',desc:'Curriculum starting session, calendar and holidays.',fields:[field('starting_session','Starting curriculum session','text',true),field('calendar_start','Calendar start','date',true),field('holiday_notes','Holidays / exceptions','textarea')]},
+  {key:'advertising',title:'Facebook & Advertising',icon:'megaphone',desc:'Page details, connection and advertising configuration.',fields:[field('page_url','Facebook page URL','url',true),field('page_id','Facebook page ID','text',true),field('daily_budget','Daily advertising budget (PHP)','number'),field('notes','Advertising settings / notes','textarea')]},
+  {key:'training',title:'Training',icon:'clipboard-check',desc:'Staff training progress and training mode.',fields:[field('admin_training','Head Office / admin training','select',true,['Not started','In progress','Complete']),field('teacher_training','Teacher training','select',true,['Not started','In progress','Complete']),field('training_mode','Training mode','checkbox'),field('notes','Training notes','textarea')]},
+  {key:'validation',title:'System Validation',icon:'shield-check',desc:'Missing information and record inconsistencies.'},
+  {key:'activation',title:'Activation',icon:'check-circle',desc:'Validate readiness and approve onboarding.'}
+];
+const validationChecks = [
+  'Required franchise information','Invalid or duplicate classroom schedules','Missing enrollment combinations',
+  'Students without valid parents','Incorrect franchise or session assignments','Inactive or missing session references',
+  'Classroom capacity violations','Missing teacher accounts','Missing curriculum configuration','Outstanding training requirements'
+];
+const statusNames = {unstarted:'Not started',partial:'Partially complete',complete:'Complete',issue:'Issues'};
+const safe = value => String(value ?? '').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const blankRow = card => Object.fromEntries(card.fields.map(x=>[x.key,x.type==='checkbox'?false:'']));
+function newFranchiseDraft(record=null) {
+  return {id:record?.id ?? null,record,sections:record?{information:{name:record.name??'',status:record.status??'',opening_date:record.opening_date??''}}:{},saved:new Set()};
+}
+function cardData(card) {
+  if (franchiseDraft.sections[card.key] !== undefined) return franchiseDraft.sections[card.key];
+  if (card.key==='schedules') return [
+    {start:'09:00',end:'10:30',mwf_capacity:'10',tths_capacity:'10'},
+    {start:'11:00',end:'12:30',mwf_capacity:'10',tths_capacity:'10'},
+    {start:'14:00',end:'15:30',mwf_capacity:'10',tths_capacity:'10'}
+  ];
+  return card.repeat ? [blankRow(card)] : blankRow(card);
+}
+function scheduleIssues(rows) {
+  const errors=[];
+  const times = new Set();
+  for (const row of rows) {
+    if (row.start && row.end && row.start >= row.end) errors.push('End time must be after start time.');
+    if (row.start && times.has(row.start)) errors.push('Duplicate classroom start time.');
+    if (row.start) times.add(row.start);
+    for(const key of ['mwf_capacity','tths_capacity']) {
+      if(row[key]!=='' && row[key]!=null && (!Number.isInteger(Number(row[key])) || Number(row[key])<=0)) errors.push('Classroom capacity must be a positive whole number.');
+    }
+  }
+  const ordered=rows.filter(x=>x.start&&x.end&&x.start<x.end).slice().sort((a,b)=>a.start.localeCompare(b.start));
+  for(let i=1;i<ordered.length;i++) if(ordered[i].start<ordered[i-1].end) errors.push('Classroom time slots overlap.');
+  return [...new Set(errors)];
+}
+function sectionStatus(card) {
+  if (!franchiseDraft?.saved.has(card.key)) return 'unstarted';
+  const data=cardData(card);
+  const rows=card.repeat?data:[data];
+  if(card.key==='schedules' && scheduleIssues(rows).length) return 'issue';
+  if(card.key==='training') {
+    if(data.admin_training==='Complete'&&data.teacher_training==='Complete') return 'complete';
+    return 'partial';
+  }
+  const ready=rows.length>0&&rows.every(r=>card.fields.filter(x=>x.required).every(x=>String(r[x.key]??'').trim()!==''));
+  return ready?'complete':'partial';
+}
+function stateChip(state){return '<span class="setup-state '+state+'">'+statusNames[state]+'</span>'}
+function franchiseTabs(active) {
+  return '<div class="franchise-tabs" aria-label="Franchise management">'+[
+    ['add','Add Franchise','plus'],['manage','Manage Franchises','building-2'],['overview','Onboarding Overview','layout-dashboard']
+  ].map(([id,label,ico])=>'<button type="button" data-action="franchise-tab" data-tab="'+id+'" '+(active===id?'aria-current="page"':'')+'>'+icon(ico)+label+'</button>').join('')+'</div>';
+}
+function franchiseTop(title,active) {
+  setPage('Franchises');crumb.textContent=title;
+  return '<div class="franchise-top"><div><h1>'+safe(title)+'</h1></div><button class="back" data-page="Dashboard">← Dashboard</button></div>'+franchiseTabs(active);
+}
+function franchiseDashboard(record=null,notice='') {
+  if(!franchiseDraft || (record&&franchiseDraft.id!==record.id)) franchiseDraft=newFranchiseDraft(record);
+  const existing=franchiseDraft.id!==null;
+  const info=franchiseDraft.sections.information??{};
+  const training=franchiseDraft.sections.training??{};
+  const complete=cards.filter(c=>sectionStatus(c)==='complete').length;
+  const issues=cards.filter(c=>sectionStatus(c)==='issue').length;
+  const progress=Math.round(complete/cards.length*100);
+  const outstanding=cards.length-complete;
+  const title=existing?'Manage Franchise':'Add Franchise';
+  content.innerHTML=franchiseTop(title,existing?'manage':'add')+
+    '<div class="franchise-summary">'+
+      '<div><div class="metric-label">Franchise</div><div class="metric-value">'+safe(info.name||'New franchise draft')+'</div><div class="sub">'+(existing?'Franchise ID: '+safe(franchiseDraft.id):'New record not created')+'</div></div>'+
+      '<div><div class="metric-label">Business status</div><div class="metric-value">'+safe(info.status||'Not set')+'</div><div class="sub">Independent of onboarding</div></div>'+
+      '<div><div class="metric-label">Software onboarding</div><div class="metric-value">'+(franchiseDraft.record?.is_onboarded===true?'Onboarded':'Not onboarded')+'</div><div class="sub">Training mode: '+((training.training_mode??franchiseDraft.record?.training_mode)===true?'On':'Off')+'</div></div>'+
+      '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
+    '</div>'+
+    '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+c.desc+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Interface preview only. Draft changes stay in this session; no Xano records are created or updated. Use sample information only.')+'</div>';
+  icons();
+}
+function franchiseList(mode) {
+  const overview=mode==='overview';
+  content.innerHTML=franchiseTop(overview?'Onboarding Overview':'Manage Franchises',mode)+
+    (overview?'<div class="franchise-summary"><div><div class="metric-label">Operating franchises</div><div class="metric-value">—</div></div><div><div class="metric-label">Awaiting onboarding</div><div class="metric-value">—</div></div><div><div class="metric-label">Onboarded</div><div class="metric-value">—</div></div><div><div class="metric-label">Training mode</div><div class="metric-value">—</div></div></div>':'')+
+    '<div class="franchise-list"><table><thead><tr><th>Franchise</th><th>Business status</th><th>Onboarding</th><th>Training</th><th>Completion</th><th></th></tr></thead><tbody><tr><td colspan="6" class="empty-state">Franchise records will appear once the Xano franchise list API is connected.</td></tr></tbody></table></div>'+
+    (franchiseDraft&&franchiseDraft.id===null?'<div class="franchise-notice"><button class="link" data-action="franchise-tab" data-tab="add">Continue new franchise draft '+icon('chevron-right')+'</button></div>':'');
+  icons();
+}
+function fieldHtml(f,index,value) {
+  const name='f_'+index+'_'+f.key;
+  const val=safe(value);
+  const attr='name="'+name+'"';
+  const label=safe(f.label);
+  if(f.type==='checkbox')return '<label class="field wide check-field"><span><input type="checkbox" '+attr+' '+(value===true?'checked':'')+'> '+label+'</span></label>';
+  let el='';
+  if(f.type==='select')el='<select '+attr+'><option value="">Select…</option>'+f.options.map(o=>'<option value="'+safe(o)+'" '+(String(o).toLowerCase()===String(value??'').toLowerCase()?'selected':'')+'>'+safe(o)+'</option>').join('')+'</select>';
+  else if(f.type==='textarea')el='<textarea '+attr+'>'+val+'</textarea>';
+  else el='<input '+attr+' type="'+f.type+'" value="'+val+'" '+(f.type==='number'?'min="0" step="any"':'')+'>';
+  return '<label class="field '+(f.type==='textarea'?'wide':'')+'">'+label+el+'</label>';
+}
+function readFranchiseForm(card) {
+  const form=content.querySelector('.franchise-form');
+  if(!form)return cardData(card);
+  const count=card.repeat?form.querySelectorAll('.repeat-row').length:1;
+  const rows=Array.from({length:count},(_,i)=>Object.fromEntries(card.fields.map(f=>{
+    const input=form.elements.namedItem('f_'+i+'_'+f.key);
+    return [f.key,f.type==='checkbox'?!!input?.checked:String(input?.value??'').trim()];
+  })));
+  return card.repeat?rows:rows[0];
+}
+function schedulePreview(rows) {
+  const n=rows.filter(r=>r.start&&r.end).length;
+  const problems=scheduleIssues(rows);
+  return '<div class="schedule-preview"><strong>Combination preview:</strong> '+(n*2)+' displayed classroom schedules · '+(n*39)+' hidden combinations · '+(n*41)+' total unique session records. Only displayed classroom schedules count toward physical capacity.'+(problems.length?'<br><strong>Issues:</strong> '+problems.map(safe).join(' '):'')+'<br>Generation and existing-session reconciliation will be handled by a separate preview/apply API.</div>';
+}
+function editorHeader(card) {
+  setPage('Franchises');crumb.textContent=card.title;
+  return '<button class="back" data-action="franchise-back">← Franchise dashboard</button><div class="franchise-top"><div><h1>'+safe(card.title)+'</h1><p class="sub">'+safe(card.desc)+'</p></div>'+stateChip(sectionStatus(card))+'</div>';
+}
+function openFranchiseCard(key,working) {
+  const card=cards.find(c=>c.key===key);
+  if(!card || !franchiseDraft) return;
+  let html=editorHeader(card);
+  if(key==='validation'){
+    html+='<div class="franchise-form"><div class="validation-list">'+validationChecks.map(label=>'<div class="validation-row">'+icon('circle')+'<span>'+safe(label)+'</span><span class="setup-state">Not checked</span></div>').join('')+'</div><div class="form-actions"><button class="primary" disabled>Run validation</button></div></div><div class="franchise-notice">The validation API must check existing Xano records before activation.</div>';
+  } else if(key==='activation'){
+    html+='<div class="franchise-form"><div class="validation-list"><div class="validation-row">Business status<span class="setup-state">'+safe(franchiseDraft.sections.information?.status||'Not set')+'</span></div><div class="validation-row">Software onboarding<span class="setup-state">Not activated</span></div><div class="validation-row">System validation<span class="setup-state">Not checked</span></div><div class="validation-row">Training requirements<span class="setup-state">Not checked</span></div></div><div class="form-actions"><button class="primary" disabled>Approve onboarding</button></div></div><div class="franchise-notice">Activation will update onboarding independently from business status after server-side validation.</div>';
+  } else {
+    const data=working??cardData(card);
+    const rows=card.repeat?data:[data];
+    html+='<form class="franchise-form" data-franchise-editor="'+key+'">'+
+      rows.map((row,i)=>(card.repeat?'<div class="repeat-row"><div class="repeat-head">'+safe(card.repeat)+' '+(i+1)+'<button type="button" class="remove-row" data-action="remove-franchise-row" data-card="'+key+'" data-index="'+i+'">Remove</button></div>':'')+
+        '<div class="form-fields">'+card.fields.map(f=>fieldHtml(f,i,row[f.key])).join('')+'</div>'+(card.repeat?'</div>':'')).join('')+
+      (card.repeat?'<button type="button" class="outline" data-action="add-franchise-row" data-card="'+key+'">'+icon('plus')+' Add '+safe(card.repeat)+'</button>':'')+
+      (key==='schedules'?'<div class="schedule-preview-wrap">'+schedulePreview(rows)+'</div>':'')+
+      '<div class="form-actions"><button type="submit" class="primary">Save draft</button><button type="button" class="outline" data-action="franchise-back">Cancel</button></div></form><div class="franchise-notice">Use sample information only. This saves a temporary card draft in the current sign-in session, not to Xano.</div>';
+  }
+  content.innerHTML=html;
+  icons();
+}
+function franchiseAction(button) {
+  const action=button.dataset.action;
+  if(action==='franchise-tab'){
+    if(button.dataset.tab==='add'){
+      if(franchiseDraft?.id!==null)franchiseDraft=newFranchiseDraft();
+      franchiseDashboard();
+    }else franchiseList(button.dataset.tab);
+    return true;
+  }
+  if(action==='franchise-back'){franchiseDashboard();return true;}
+  if(action==='franchise-card'){openFranchiseCard(button.dataset.card);return true;}
+  if(action==='add-franchise-row'||action==='remove-franchise-row'){
+    const card=cards.find(c=>c.key===button.dataset.card);
+    if(!card?.repeat)return true;
+    const rows=readFranchiseForm(card);
+    if(action==='add-franchise-row')rows.push(blankRow(card));
+    else rows.splice(Number(button.dataset.index),1);
+    openFranchiseCard(card.key,rows);
+    return true;
+  }
+  return false;
+}
+content.addEventListener('submit',event=>{
+  const form=event.target;
+  const key=form.dataset.franchiseEditor;
+  if(!key)return;
+  event.preventDefault();
+  if(!ensureSession()||!franchiseDraft)return;
+  const card=cards.find(c=>c.key===key);
+  if(!card?.fields)return;
+  franchiseDraft.sections[key]=readFranchiseForm(card);
+  franchiseDraft.saved.add(key);
+  franchiseDashboard(null,card.title+' draft saved for this session only. No database changes.');
+});
+content.addEventListener('input',event=>{
+  if(event.target.closest('[data-franchise-editor="schedules"]')){
+    const wrap=content.querySelector('.schedule-preview-wrap');
+    if(wrap)wrap.innerHTML=schedulePreview(readFranchiseForm(cards.find(c=>c.key==='schedules')));
+  }
+});
+
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
 function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
 nav.innerHTML=navButton('Dashboard','layout-dashboard')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g).map(m=>navButton(m.name,m.icon)).join('')).join('');
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
-function modulePage(name){const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
-function operation(op,m){setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">'+(op==='Add Franchise'?'Complete branch setup':'Management operation')+'</p></div></div>'+(op==='Add Franchise'?'<div class="panel"><h2>Franchise setup</h2>'+steps.map((x,i)=>'<div class="step"><span class="stepnum">'+(i+1)+'</span><span>'+x+'</span></div>').join('')+'</div>':'')+'<div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
-root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
+function modulePage(name){if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
+function operation(op,m){if(op==='Add Franchise'&&m==='Franchises'){if(franchiseDraft?.id!==null)franchiseDraft=newFranchiseDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
