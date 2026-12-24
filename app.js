@@ -226,6 +226,7 @@ async function openExisting(record){
   if(data?.franchise?.id!==record.id)throw Error('Mismatched franchise');
   selectDraft(data.franchise);
   franchiseDashboard();
+  void loadStaff(franchiseDraft);
  }catch(e){
   if(!host.isConnected||session!==current)return;
   message.textContent=e.status===404?'Franchise not found.':'Could not load this franchise.';
@@ -264,7 +265,64 @@ function scheduleIssues(rows) {
   for(let i=1;i<ordered.length;i++) if(ordered[i].start<ordered[i-1].end) errors.push('Classroom time slots overlap.');
   return [...new Set(errors)];
 }
+
+function lastWork(t){
+ return t.last_day_of_work && t.last_day_of_work!=='1111-11-11'?t.last_day_of_work:'';
+}
+function staffSummary(rows,today=new Date(Date.now()+28800000).toISOString().slice(0,10)){
+ const active=rows.filter(t=>t.is_active);
+ const conflicts=active.filter(t=>lastWork(t)&&lastWork(t)<today);
+ return {active:active.length,inactive:rows.length-active.length,conflicts};
+}
+function staffLabel(d){
+ if(d.staffError)return 'Roster unavailable · Open to retry';
+ if(!d.staff)return 'Loading roster…';
+ const a=staffSummary(d.staff);
+ return a.active+' active · '+a.inactive+' inactive'+(a.conflicts.length?' · '+a.conflicts.length+' dates to review':'');
+}
+function rosterHTML(d){
+ const refresh='<button class="outline" data-action="staff-refresh">Refresh roster</button>';
+ if(d.staffError)return '<p role="alert">Could not load this franchise’s teachers.</p>'+refresh;
+ if(!d.staff)return '<p role="status">Loading roster…</p>';
+ const a=staffSummary(d.staff);
+ const summary='<div class="franchise-top"><strong>'+safe(d.record.name)+' · '+staffLabel(d)+'</strong>'+refresh+'</div>';
+ if(!d.staff.length)return summary+'<p>No teacher records for this branch.</p>';
+ const value=v=>safe(v==null||v===''?'—':v);
+ const money=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
+ const rows=d.staff.slice().sort((x,y)=>Number(y.is_active)-Number(x.is_active)||String(x.last_name).localeCompare(String(y.last_name)));
+ return summary+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Teacher</th><th>Status</th><th>Contact</th><th>Start date</th><th>Daily pay</th><th>Experience</th><th>Last day</th></tr></thead><tbody>'+
+ rows.map(t=>{
+ const name=[t.first_name,t.last_name].filter(Boolean).join(' ');
+ const issue=a.conflicts.includes(t);
+ const account=Number(t.user_id)>0?'User ID '+safe(t.user_id):'No user ID recorded';
+ return '<tr><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
+ '<tr><td colspan="7" style="padding-top:0;border-top:0"><details><summary style="cursor:pointer">Employment details · '+account+'</summary><div class="franchise-notice">Admin type ID · '+value(t.admin_type_id)+'<br>Address · '+value([t.address,t.brgy,t.city].filter(Boolean).join(', '))+'<br>Inactivation comments · '+value(t.inactivation_reason_comments)+'</div></details></td></tr>';
+ }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Active counts follow is_active. A user ID alone does not confirm NestGuide access.</p>';
+}
+async function loadStaff(d){
+ const current=session, ticket=Symbol();
+ d.staffTicket=ticket; d.staff=null; d.staffError=false;
+ function update(){
+  if(franchiseDraft!==d||session!==current||d.staffTicket!==ticket)return;
+  if(content.querySelector('#staff-roster'))openFranchiseCard('teachers');
+  else if(content.querySelector('[data-card="teachers"].setup-card'))franchiseDashboard();
+ }
+ update();
+ try{
+  const data=await requestAPI('no_franchise_teachers?franchise_id='+encodeURIComponent(d.id));
+  if(session!==current||ticket!==d.staffTicket||!ensureSession())return;
+  if(data?.franchise?.id!==d.id||!Array.isArray(data.teachers)||data.teachers.some(t=>t?.franchise_id!==d.id||typeof t.is_active!=='boolean'))throw Error('Roster mismatch');
+  d.staff=data.teachers;
+ }catch(e){if(session!==current||ticket!==d.staffTicket)return;d.staffError=true;}
+ update();
+}
 function sectionStatus(card) {
+  if(card.key==='teachers'&&franchiseDraft.id!==null){
+    if(franchiseDraft.staffError)return 'issue';
+    if(!franchiseDraft.staff?.length)return 'unstarted';
+    const a=staffSummary(franchiseDraft.staff);
+    return a.conflicts.length||!a.active?'issue':'partial';
+  }
   if (!franchiseDraft?.saved.has(card.key)){
     const source=franchiseDraft.sections[card.key];
     if(!source||card.key==='training')return 'unstarted';
@@ -309,7 +367,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+c.desc+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -394,6 +452,10 @@ function editorHeader(card) {
 function openFranchiseCard(key,working) {
   const card=cards.find(c=>c.key===key);
   if(!card || !franchiseDraft) return;
+  if(key==='teachers'&&franchiseDraft.id!==null){
+    content.innerHTML=editorHeader(card)+'<section id="staff-roster">'+rosterHTML(franchiseDraft)+'</section>';
+    icons();return;
+  }
   let html=editorHeader(card)+detailNotes(key);
   if(key==='validation'){
     html+='<div class="franchise-form"><div class="validation-list">'+validationChecks.map(label=>'<div class="validation-row">'+icon('circle')+'<span>'+safe(label)+'</span><span class="setup-state">Not checked</span></div>').join('')+'</div><div class="form-actions"><button class="primary" disabled>Run validation</button></div></div><div class="franchise-notice">The validation API must check existing Xano records before activation.</div>';
@@ -414,6 +476,7 @@ function openFranchiseCard(key,working) {
 }
 function franchiseAction(button) {
   const action=button.dataset.action;
+  if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
   if(action==='open-existing'){
     const record=directory.find(r=>r.id===Number(button.dataset.id));
     if(record){openExisting(record);}
