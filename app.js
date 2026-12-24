@@ -228,6 +228,7 @@ async function openExisting(record){
   franchiseDashboard();
   void loadStaff(franchiseDraft);
   void loadAccounts(franchiseDraft);
+  void loadHomeAccounts(franchiseDraft);
   void loadFamilies(franchiseDraft);
   void loadSchedules(franchiseDraft);
  }catch(e){
@@ -443,6 +444,60 @@ async function loadFamilies(d){
  }catch(e){if(session!==current||ticket!==d.familiesTicket)return;d.familiesError=true;}
  update();
 }
+function homeAudit(data,id){
+ if(data?.franchise?.id!==id||!Array.isArray(data.families)||!Array.isArray(data.students))throw Error('Invalid family list');
+ const kids=new Map(),seen=new Set(),rows=[];
+ for(const c of data.students){
+  if(typeof c?.is_active!=='boolean')throw Error('Invalid child');
+  if(!c.is_active)continue;
+  if(!kids.has(c.parent_id))kids.set(c.parent_id,[]);
+  kids.get(c.parent_id).push(c.name||'Student #'+c.id);
+ }
+ for(const {parent:p,accounts:list} of data.families){
+  if(p?.franchise_id!==id||!Number.isInteger(p.id)||seen.has(p.id)||typeof p.is_active!=='boolean'||!Array.isArray(list)||list.some(a=>a?.parent_id!==p.id||typeof a.is_active!=='boolean'))throw Error('Invalid parent link');
+  seen.add(p.id);
+  const children=kids.get(p.id)||[],active=list.filter(a=>a.is_active),issues=[];
+  if(!list.length&&!children.length)continue;
+  if(list.length>1)issues.push('Multiple accounts');
+  if(!p.is_active&&(active.length||children.length))issues.push('Inactive parent');
+  if(children.length&&list.length&&!active.length)issues.push('Account inactive');
+  const missing=p.is_active&&children.length>0&&!list.length;
+  rows.push({name:familyParentName(p),children,list,issues,missing});
+ }
+ for(const [key,children] of kids)if(!seen.has(key))rows.push({name:key?'Unmatched parent #'+key:'No parent assigned',children,list:[],issues:['Check parent link at this branch'],missing:false});
+ return {rows:rows.sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length)||Number(b.missing)-Number(a.missing)||a.name.localeCompare(b.name)),issues:rows.filter(r=>r.issues.length).length,missing:rows.filter(r=>r.missing).length,active:rows.reduce((n,r)=>n+r.list.filter(a=>a.is_active).length,0)};
+}
+function homeLabel(d){
+ return d.homeError?'NestHome unavailable':!d.home?'Loading NestHome…':'NestHome · '+d.home.active+' active · '+d.home.missing+' missing · '+d.home.issues+' to review';
+}
+function homeHTML(d){
+ const head='<div class="franchise-top"><strong>'+homeLabel(d)+'</strong><button class="outline" data-action="home-refresh">Refresh NestHome</button></div>';
+ if(!d.home)return head;
+ if(!d.home.rows.length)return head+'<p>No active students or linked parent accounts.</p>';
+ const date=v=>{
+  if(!v||v==='0')return '—';
+  const t=new Date(/^\d+$/.test(String(v))?Number(v):v);
+  return Number.isNaN(t.getTime())?'—':t.toLocaleDateString('en-GB',{timeZone:'Asia/Manila',day:'numeric',month:'short',year:'numeric'});
+ };
+ return head+'<p>Missing logins are rollout reminders for active parents with active children.</p><div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Parent</th><th>Active children</th><th>NestHome login</th><th>Last login</th><th>Password change</th><th>Review</th></tr></thead><tbody>'+
+ d.home.rows.map(r=>(r.list.length?r.list:[null]).map(a=>'<tr>'+[r.name,r.children.join(', ')||'—',a?(a.user_id||'#'+a.id)+(a.is_active?' · Active':' · Inactive'):'Missing',date(a?.last_login_at),a?.must_change_password===true?'Required':a?.must_change_password===false?'No':'—',r.issues.join(' · ')||(r.missing?'Reminder':'Linked')].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>').join('')).join('')+'</tbody></table></div>';
+}
+async function loadHomeAccounts(d){
+ const current=session, ticket=Symbol();
+ d.homeTicket=ticket; d.home=null; d.homeError=false;
+ function update(){
+  if(franchiseDraft!==d||session!==current||d.homeTicket!==ticket)return;
+  if(content.querySelector('#accounts-roster'))openFranchiseCard('accounts');
+  else if(content.querySelector('[data-card="accounts"].setup-card'))franchiseDashboard();
+ }
+ update();
+ try{
+  const data=await requestAPI('no_franchise_parent_accounts?franchise_id='+encodeURIComponent(d.id));
+  if(session!==current||ticket!==d.homeTicket||!ensureSession())return;
+  d.home=homeAudit(data,d.id);
+ }catch(e){if(session!==current||ticket!==d.homeTicket)return;d.homeError=true;}
+ update();
+}
 async function loadAccounts(d){
  const current=session, ticket=Symbol();
  d.accountsTicket=ticket; d.accounts=null; d.accountsError=false;
@@ -628,8 +683,9 @@ function sectionStatus(card) {
   }
   if(card.key==='accounts'&&franchiseDraft.id!==null){
     const d=franchiseDraft;
-    if(d.accountsError||d.accounts?.some(r=>r.issues.length))return 'issue';
-    if(!d.accounts?.length)return 'unstarted';
+    if(d.homeError||d.home?.issues||d.accountsError||d.accounts?.some(r=>r.issues.length))return 'issue';
+    if(!d.accounts?.length)return d.home?.rows.length?'partial':'unstarted';
+    if(!d.home||d.home.missing)return 'partial';
     return d.accounts.some(r=>r.a.is_active)?'complete':'partial';
   }
   if(card.key==='teachers'&&franchiseDraft.id!==null){
@@ -681,7 +737,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?accountsLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?'NestGuide · '+accountsLabel(franchiseDraft)+'<br>'+homeLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -775,7 +831,7 @@ function openFranchiseCard(key,working) {
     icons();return;
   }
   if(key==='accounts'&&franchiseDraft.id!==null){
-    content.innerHTML=editorHeader(card)+'<section id="accounts-roster">'+accountsHTML(franchiseDraft)+'</section>';
+    content.innerHTML=editorHeader(card)+'<section id="accounts-roster">'+accountsHTML(franchiseDraft)+'<hr>'+homeHTML(franchiseDraft)+'</section>';
     icons();return;
   }
   if(key==='teachers'&&franchiseDraft.id!==null){
@@ -804,6 +860,7 @@ function franchiseAction(button) {
   const action=button.dataset.action;
   if(action==='sessions-refresh'){void loadSchedules(franchiseDraft);return true;}
   if(action==='families-refresh'){void loadFamilies(franchiseDraft);return true;}
+  if(action==='home-refresh'){void loadHomeAccounts(franchiseDraft);return true;}
   if(action==='accounts-refresh'){void loadAccounts(franchiseDraft);return true;}
   if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
   if(action==='open-existing'){
