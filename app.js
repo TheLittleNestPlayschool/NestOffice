@@ -101,6 +101,7 @@ async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
       error.status = response.status;
       throw error;
     }
+    if(path.startsWith('no_franchise_get?'))return parseDetail(await response.text());
     return await response.json();
   } finally {
     clearTimeout(timeout);
@@ -156,17 +157,17 @@ document.addEventListener('visibilitychange', () => { if (session) ensureSession
 let franchiseDraft = null;
 const field = (key,label,type='text',required=false,options=[]) => ({key,label,type,required,options});
 const cards = [
-  {key:'information',title:'Franchise Information',icon:'building-2',desc:'Branch name, business status and opening date.',fields:[field('name','Franchise name','text',true),field('status','Business status','select',true,['Planning','Under construction','Active','Inactive','Closed']),field('opening_date','Opening date','date',true)]},
+  {key:'information',title:'Franchise Information',icon:'building-2',desc:'Branch name, business status and opening date.',fields:[field('name','Franchise name','text',true),field('status','Business status','select',true,['Planning','Under construction','Active','Inactive','Closed']),field('opening_date','Opening date','date',true),field('branch_name','Full branch name'),field('parent_visit_type','Parent visit type'),field('internal_notes','Internal notes','textarea')]},
   {key:'owners',title:'Owners & Contacts',icon:'contact-round',desc:'Franchise owners and contact details.',repeat:'Owner / contact',fields:[field('name','Full name','text',true),field('phone','Phone','tel',true),field('email','Email','email',true)]},
-  {key:'location',title:'Location & Directions',icon:'map-pin',desc:'Address, landmarks and Google Maps.',fields:[field('address','Full address','textarea',true),field('landmark','Landmark / directions','textarea'),field('maps','Google Maps URL','url',true)]},
+  {key:'location',title:'Location & Directions',icon:'map-pin',desc:'Address, landmarks and Google Maps.',fields:[field('address','Full address','textarea',true),field('landmark','Landmark / directions','textarea'),field('maps','Google Maps URL','url',true),field('google_shop_code','Google shop code')]},
   {key:'programs',title:'Programs & Tuition',icon:'book-open',desc:'Programs, pricing and session lengths.',repeat:'Program',fields:[field('program','Program','select',true,['Playschool','Childcare','Other']),field('tuition','Tuition (PHP)','number',true),field('sessions','Sessions per package','number'),field('duration','Session length (minutes)','number',true)]},
   {key:'financial',title:'Financial Settings',icon:'wallet',desc:'Royalties and maintenance fees.',fields:[field('royalty','Royalty (%)','number',true),field('maintenance','Monthly maintenance fee (PHP)','number',true)]},
   {key:'schedules',title:'Classroom Schedules',icon:'calendar-days',desc:'Time slots, actual classes and enrollment combinations.',repeat:'Time slot',fields:[field('start','Start time','time',true),field('end','End time','time',true),field('mwf_capacity','MWF capacity','number',true),field('tths_capacity','TThS capacity','number',true)]},
   {key:'teachers',title:'Teachers & Staff',icon:'contact',desc:'Teacher records and branch assignments.',repeat:'Teacher / staff',fields:[field('name','Name','text',true),field('position','Position','text',true),field('start_date','Start date','date')]},
   {key:'accounts',title:'Application Accounts',icon:'users-round',desc:'Staff and franchise application accounts.',repeat:'Account',fields:[field('application','Application','select',true,['NestGuide','NestHub','Ads Journey']),field('name','Account holder','text',true),field('email','Email / login identifier','text',true)]},
   {key:'families',title:'Parents & Students',icon:'graduation-cap',desc:'Parent registration and enrollments.',repeat:'Family / enrollment',fields:[field('parent','Parent name','text',true),field('student','Student name','text',true),field('start_date','Enrollment start date','date'),field('schedule','Preferred enrollment schedule','text',true)]},
-  {key:'curriculum',title:'Curriculum & Calendar',icon:'calendar-range',desc:'Curriculum starting session, calendar and holidays.',fields:[field('starting_session','Starting curriculum session','text',true),field('calendar_start','Calendar start','date',true),field('holiday_notes','Holidays / exceptions','textarea')]},
-  {key:'advertising',title:'Facebook & Advertising',icon:'megaphone',desc:'Page details, connection and advertising configuration.',fields:[field('page_url','Facebook page URL','url',true),field('page_id','Facebook page ID','text',true),field('daily_budget','Daily advertising budget (PHP)','number'),field('notes','Advertising settings / notes','textarea')]},
+  {key:'curriculum',title:'Curriculum & Calendar',icon:'calendar-range',desc:'Curriculum starting session, calendar and holidays.',fields:[field('starting_session','Starting curriculum session','text',true),field('calendar_start','Calendar start','date',true),field('current_session','Current curriculum session'),field('holiday_notes','Holidays / exceptions','textarea')]},
+  {key:'advertising',title:'Facebook & Advertising',icon:'megaphone',desc:'Page details, connection and advertising configuration.',fields:[field('page_url','Facebook page URL','url',true),field('page_id','Facebook page ID','text',true),field('social_ig','Instagram'),field('social_li','LinkedIn'),field('social_tiktok','TikTok'),field('daily_budget','Daily advertising budget (PHP)','number'),field('notes','Advertising settings / notes','textarea')]},
   {key:'training',title:'Training',icon:'clipboard-check',desc:'Staff training progress and training mode.',fields:[field('admin_training','Head Office / admin training','select',true,['Not started','In progress','Complete']),field('teacher_training','Teacher training','select',true,['Not started','In progress','Complete']),field('training_mode','Training mode','checkbox'),field('notes','Training notes','textarea')]},
   {key:'validation',title:'System Validation',icon:'shield-check',desc:'Missing information and record inconsistencies.'},
   {key:'activation',title:'Activation',icon:'check-circle',desc:'Validate readiness and approve onboarding.'}
@@ -179,6 +180,61 @@ const validationChecks = [
 const statusNames = {unstarted:'Not started',partial:'Partially complete',complete:'Complete',issue:'Issues'};
 const safe = value => String(value ?? '').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const blankRow = card => Object.fromEntries(card.fields.map(x=>[x.key,x.type==='checkbox'?false:'']));
+
+function parseDetail(text){
+  return JSON.parse(text.replace(/("(?:google_shop_code|facebook_page_id)"\s*:\s*)(\d+)(?=\s*[,}])/g,'$1"$2"'));
+}
+function mapDetail(r){
+ const owners=[1,2].map(n=>({name:r['owner_'+n+'_name'],phone:r['owner_'+n+'_phone'],email:r['owner_'+n+'_email']})).filter(row=>Object.values(row).some(Boolean));
+ const duration=r.session_length==null||r.session_length===''?'':Number(r.session_length)*60;
+ const programs=[];
+ if(r.tuition_fee!=null||duration!=='')programs.push({program:'Playschool',tuition:r.tuition_fee,duration,sessions:''});
+ if(r.tuition_fee_special!=null&&r.tuition_fee_special!=='')programs.push({program:'Special needs',tuition:r.tuition_fee_special,duration:'',sessions:''});
+ return {
+  information:{name:r.name,status:r.status,opening_date:r.opening_date,branch_name:r.branch_name,parent_visit_type:r.parent_visit_type,internal_notes:r.internal_notes},
+  owners,programs,
+  location:{address:r.address,landmark:r.landmarks,maps:r.google_maps_link,google_shop_code:r.google_shop_code},
+  financial:{royalty:r.royalty_rate,maintenance:r.maint_fee},
+  curriculum:{starting_session:r.curriculum_anchor_session,calendar_start:r.curriculum_anchor_date,current_session:r.current_session},
+  advertising:{page_url:r.social_fb,page_id:r.facebook_page_id,social_ig:r.social_ig,social_li:r.social_li,social_tiktok:r.social_tiktok},
+  training:{training_mode:r.training_mode}
+ };
+}
+function detailNotes(key){
+ const r=franchiseDraft.record;
+ if(!r)return '';
+ const info={
+ owners:[['Franchise email',r.franchise_email],['Phone',r.phone_number],['Branch phone',r.branch_phone]],
+ schedules:[['Schedule description',r.schedule_details],['Special needs schedule',r.special_needs_schedule],['Classroom records','Awaiting session API']],
+ curriculum:[['Total hours',r.total_hours]],
+ training:[['Training date',Number(r.training_datetime)>0?new Date(Number(r.training_datetime)).toLocaleString('en-PH',{timeZone:'Asia/Manila'}):'Not set']]
+ }[key];
+ return info?'<div class="franchise-notice">'+info.map(([label,v])=>'<div><strong>'+label+'</strong> · '+safe(v??'')+'</div>').join('')+'</div>':'';
+}
+async function openExisting(record){
+ const current=session;
+ const host=content.querySelector('#directory');
+ const mode=content.querySelector('[data-tab="overview"][aria-current]')?'overview':'manage';
+ const message=document.createElement('div');
+ message.className='franchise-notice';
+ message.setAttribute('role','status');
+ message.textContent='Loading '+record.name+'…';
+ host.replaceChildren(message);
+ try{
+  const data=await requestAPI('no_franchise_get?franchise_id='+encodeURIComponent(record.id));
+  if(!host.isConnected||session!==current||!ensureSession())return;
+  if(data?.franchise?.id!==record.id)throw Error('Mismatched franchise');
+  selectDraft(data.franchise);
+  franchiseDashboard();
+ }catch(e){
+  if(!host.isConnected||session!==current)return;
+  message.textContent=e.status===404?'Franchise not found.':'Could not load this franchise.';
+  const back=document.createElement('button');
+  back.className='outline';back.textContent='Back to list';back.dataset.action='franchise-tab';back.dataset.tab=mode;
+  host.append(back);
+ }
+}
+
 function newFranchiseDraft(record=null) {
   return {id:record?.id ?? null,record,sections:record?{information:{name:record.name??'',status:record.status??'',opening_date:record.opening_date??''}}:{},saved:new Set()};
 }
@@ -209,7 +265,12 @@ function scheduleIssues(rows) {
   return [...new Set(errors)];
 }
 function sectionStatus(card) {
-  if (!franchiseDraft?.saved.has(card.key)) return 'unstarted';
+  if (!franchiseDraft?.saved.has(card.key)){
+    const source=franchiseDraft.sections[card.key];
+    if(!source||card.key==='training')return 'unstarted';
+    const values=(Array.isArray(source)?source:[source]).flatMap(row=>Object.values(row));
+    if(!values.some(v=>v!=null&&String(v).trim()!==''))return 'unstarted';
+  }
   const data=cardData(card);
   const rows=card.repeat?data:[data];
   if(card.key==='schedules' && scheduleIssues(rows).length) return 'issue';
@@ -249,7 +310,7 @@ function franchiseDashboard(record=null,notice='') {
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
     '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+c.desc+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
-    '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Only the branch list and status flags load from Xano. Card progress and edits are session-only. Use sample information.')+'</div>';
+    '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
 const drafts=new Map();
@@ -260,7 +321,9 @@ function selectDraft(r=null){
  franchiseDraft=drafts.get(id);
  if(r){
    franchiseDraft.record=r;
-   if(!franchiseDraft.saved.has('information'))franchiseDraft.sections.information=newFranchiseDraft(r).sections.information;
+   for(const [key,value] of Object.entries(mapDetail(r))){
+     if(!franchiseDraft.saved.has(key))franchiseDraft.sections[key]=value;
+   }
  }
 }
 function totals(rows){
@@ -319,6 +382,7 @@ function readFranchiseForm(card) {
   return card.repeat?rows:rows[0];
 }
 function schedulePreview(rows) {
+  if(!rows.length&&franchiseDraft?.id!=null)return '';
   const n=rows.filter(r=>r.start&&r.end).length;
   const problems=scheduleIssues(rows);
   return '<div class="schedule-preview"><strong>Combination preview:</strong> '+(n*2)+' displayed classroom schedules · '+(n*39)+' hidden combinations · '+(n*41)+' total unique session records. Only displayed classroom schedules count toward physical capacity.'+(problems.length?'<br><strong>Issues:</strong> '+problems.map(safe).join(' '):'')+'<br>Generation and existing-session reconciliation will be handled by a separate preview/apply API.</div>';
@@ -330,7 +394,7 @@ function editorHeader(card) {
 function openFranchiseCard(key,working) {
   const card=cards.find(c=>c.key===key);
   if(!card || !franchiseDraft) return;
-  let html=editorHeader(card);
+  let html=editorHeader(card)+detailNotes(key);
   if(key==='validation'){
     html+='<div class="franchise-form"><div class="validation-list">'+validationChecks.map(label=>'<div class="validation-row">'+icon('circle')+'<span>'+safe(label)+'</span><span class="setup-state">Not checked</span></div>').join('')+'</div><div class="form-actions"><button class="primary" disabled>Run validation</button></div></div><div class="franchise-notice">The validation API must check existing Xano records before activation.</div>';
   } else if(key==='activation'){
@@ -343,7 +407,7 @@ function openFranchiseCard(key,working) {
         '<div class="form-fields">'+card.fields.map(f=>fieldHtml(f,i,row[f.key])).join('')+'</div>'+(card.repeat?'</div>':'')).join('')+
       (card.repeat?'<button type="button" class="outline" data-action="add-franchise-row" data-card="'+key+'">'+icon('plus')+' Add '+safe(card.repeat)+'</button>':'')+
       (key==='schedules'?'<div class="schedule-preview-wrap">'+schedulePreview(rows)+'</div>':'')+
-      '<div class="form-actions"><button type="submit" class="primary">Save draft</button><button type="button" class="outline" data-action="franchise-back">Cancel</button></div></form><div class="franchise-notice">Use sample information only. This saves a temporary card draft in the current sign-in session, not to Xano.</div>';
+      '<div class="form-actions"><button type="submit" class="primary">Save draft</button><button type="button" class="outline" data-action="franchise-back">Cancel</button></div></form><div class="franchise-notice">Save draft keeps changes in this session only. Xano remains unchanged.</div>';
   }
   content.innerHTML=html;
   icons();
@@ -352,7 +416,7 @@ function franchiseAction(button) {
   const action=button.dataset.action;
   if(action==='open-existing'){
     const record=directory.find(r=>r.id===Number(button.dataset.id));
-    if(record){selectDraft(record);franchiseDashboard();}
+    if(record){openExisting(record);}
     return true;
   }
   if(action==='franchise-tab'){
