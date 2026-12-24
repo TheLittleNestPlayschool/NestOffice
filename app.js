@@ -228,6 +228,7 @@ async function openExisting(record){
   franchiseDashboard();
   void loadStaff(franchiseDraft);
   void loadAccounts(franchiseDraft);
+  void loadFamilies(franchiseDraft);
   void loadSchedules(franchiseDraft);
  }catch(e){
   if(!host.isConnected||session!==current)return;
@@ -348,6 +349,96 @@ function accountsHTML(d){
  return head+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Account</th><th>Status</th><th>Staff record</th><th>Branch ID (account / staff)</th><th>Admin type (account / staff)</th><th>Review</th></tr></thead><tbody>'+
  d.accounts.map(({a,t,issues})=>'<tr><td><strong>'+safe(a.name)+' #'+safe(a.id)+'</strong><br>'+safe(a.email)+'</td><td>'+(a.is_active?'Active':'Inactive')+'</td><td>'+safe(t?t.first_name+' '+t.last_name:'Missing')+' #'+safe(a.teacher_id??'—')+'</td><td>'+safe(a.franchise_id)+' / '+safe(t?.franchise_id??'—')+'</td><td>'+safe(a.admin_type_id)+' / '+safe(t?.admin_type_id??'—')+'</td><td>'+(issues.length?issues.join('<br>'):a.is_active?'Linked':'—')+'</td></tr>').join('')+
  '</tbody></table></div><p>Read only. Checks active NestGuide accounts at this branch. See Teachers & Staff for missing accounts.</p>';
+}
+function auditFamilies({franchise,parents,students,sessions}){
+ for(const rows of [parents,students,sessions]){
+  if(!Array.isArray(rows)||rows.some(r=>r?.franchise_id!==franchise.id||!Number.isInteger(r.id)||typeof r.is_active!=='boolean')||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Invalid branch response');
+ }
+ const groups=new Map(parents.map(p=>[p.id,{p,kids:[]}]));
+ const byId=new Map(sessions.map(r=>[r.id,r])),slots=new Map(),errors=[],warnings=[],orphans=[];
+ const clock=v=>/^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(v)?v.slice(0,5):'';
+ function range(r){
+  const a=clock(r.start_time_slot),b=clock(r.end_time_slot);
+  return a&&b&&a<b?a+'–'+b:'';
+ }
+ function days(r){
+  const a=r.scheduled_days;
+  return Array.isArray(a)&&a.length>0&&a.length<=3&&new Set(a).size===a.length&&a.every(x=>weekdays.includes(x))?a:[];
+ }
+ for(const r of sessions.filter(r=>r.is_active&&r.display===true)){
+  const k=range(r);
+  if(!k||!days(r).length||!Number.isInteger(r.max_students)||r.max_students<1){errors.push('Invalid classroom #'+r.id);continue;}
+  if(!slots.has(k))slots.set(k,new Map());
+  const slot=slots.get(k);
+  for(const day of days(r)){
+   if(slot.has(day)){errors.push(k+' '+day+' · multiple classrooms');slot.set(day,null);}
+   else slot.set(day,{limit:r.max_students,count:0});
+  }
+ }
+ for(const child of students){
+  const group=groups.get(child.parent_id),r=byId.get(child.session_enrolled);
+  const who=(child.name||'Student')+' #'+child.id+' · ';
+  (group?group.kids:orphans).push({child,r});
+  if(!child.is_active)continue;
+  if(!group)errors.push(who+'Parent '+(child.parent_id?'#'+child.parent_id+' missing at this branch':'not assigned'));
+  else if(!group.p.is_active)errors.push(who+'Inactive parent #'+group.p.id);
+  if(!child.enrolled_date||!child.start_date)warnings.push(who+'Missing '+[!child.enrolled_date?'enrollment date':'',!child.start_date?'start date':''].filter(Boolean).join(' and '));
+  if(!r){errors.push(who+(child.session_enrolled?'Session #'+child.session_enrolled+' missing at this branch':'No session assigned'));continue;}
+  if(!r.is_active){errors.push(who+'Inactive session #'+r.id);continue;}
+  if(!days(r).length||!range(r)){errors.push(who+'Invalid schedule #'+r.id);continue;}
+  for(const day of days(r)){
+   const cell=slots.get(range(r))?.get(day);
+   if(cell)cell.count++;
+   else errors.push(who+'No unique classroom for '+day+' '+range(r));
+  }
+ }
+ for(const [k,slot] of slots)for(const [day,c] of slot)if(c&&c.count>c.limit)errors.push(k+' '+day+' · over capacity '+c.count+'/'+c.limit);
+ for(const {p,kids} of groups.values()){
+  if(!p.is_active)continue;
+  if(!kids.some(x=>x.child.is_active))warnings.push('Parent #'+p.id+' · no active children');
+  if(!String(p.phone||'').trim()&&!String(p.email||'').trim())warnings.push('Parent #'+p.id+' · no phone or email');
+ }
+ const active=students.filter(x=>x.is_active).length;
+ return {groups:[...groups.values()].sort((a,b)=>Number(b.p.is_active)-Number(a.p.is_active)),orphans,slots,errors,warnings,active,total:students.length,parents:parents.filter(p=>p.is_active).length};
+}
+function familyLabel(d){
+ const f=d.families;
+ return d.familiesError?'Families unavailable · Open to retry':!f?'Loading families…':f.active+' active students · '+f.errors.length+' issues · '+f.warnings.length+' reminders';
+}
+function familyView(d){
+ const f=d.families;
+ const top='<div class="franchise-top"><strong>'+safe(d.record.name)+' · '+familyLabel(d)+'</strong><button class="outline" data-action="families-refresh">Refresh families</button></div>';
+ if(!f)return top;
+ const table=(labels,rows)=>'<div class="franchise-list" style="overflow:auto"><table><thead><tr>'+labels.map(l=>'<th>'+l+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+ const checks=(label,items,open)=>items.length?'<details '+(open?'open':'')+'><summary style="cursor:pointer;padding:8px 0">'+label+' ('+items.length+')</summary><ul>'+items.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ul></details>':'';
+ const grid=table(['Time',...weekdays.map(x=>x.slice(0,3))],[...f.slots.keys()].sort().map(k=>'<tr><td>'+safe(k)+'</td>'+weekdays.map(day=>{
+  const c=f.slots.get(k).get(day);
+  return '<td>'+(c?(c.count>c.limit?'<strong style="color:#ac2525">Over '+c.count+'/'+c.limit+'</strong>':c.count+'/'+c.limit):'—')+'</td>';
+ }).join('')+'</tr>'));
+ const children=kids=>kids.length?table(['Student','Status','Session','Enrolled','Start'],kids.map(({child:c,r})=>'<tr>'+[(c.name||c.preferred_name||'Student')+' #'+c.id,c.is_active?'Active':'Inactive',r?'#'+r.id+' · '+(Array.isArray(r.scheduled_days)?r.scheduled_days:[]).join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot+(r.is_active?'':' (inactive)'):c.session_enrolled?'Unmatched #'+c.session_enrolled:'Unassigned',c.enrolled_date||'—',c.start_date||'—'].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>')):'<p>No children at this branch.</p>';
+ const contact=(label,...fields)=>fields.some(Boolean)?'<div>'+label+' · '+fields.filter(Boolean).map(safe).join(' · ')+'</div>':'';
+ return top+'<p>'+f.parents+' active parents · '+(f.groups.length-f.parents)+' inactive parents · '+(f.total-f.active)+' inactive students</p>'+checks('Needs correction',f.errors,true)+checks('Reminders',f.warnings,false)+
+ '<h3>Daily occupancy</h3><p>Active enrollments / classroom limit. Unmatched days are excluded. This shows scheduled seats, not attendance.</p>'+(f.slots.size?grid:'No active classrooms.')+
+ '<h3>Families · '+f.groups.length+'</h3>'+(f.orphans.length?'<h4>Unmatched parent records</h4>'+children(f.orphans):'')+
+ f.groups.map(({p,kids})=>'<details style="border-bottom:1px solid #ddd;padding:9px 0"><summary style="cursor:pointer"><strong>'+safe(p.full_name||[p.first_name,p.last_name].filter(Boolean).join(' ')||'Parent')+' #'+p.id+'</strong> · '+(p.is_active?'Active':'Inactive')+' · '+(kids.map(x=>safe(x.child.name||'#'+x.child.id)+(x.child.is_active?'':' (inactive)')).join(', ')||'No children')+'</summary>'+
+ contact('Primary',p.phone,p.email)+contact('Second parent',p.second_parent_full_name,p.second_parent_relationship,p.second_parent_phone_number,p.second_parent_email_address)+[1,2].map(i=>contact('Emergency '+i,p['emergency_contact_'+i+'_name'],p['emergency_contact_'+i+'_relationship'],p['emergency_contact_'+i+'_phone_number'])).join('')+children(kids)+'</details>').join('')+'<p>Read only · Parent and student records</p>';
+}
+async function loadFamilies(d){
+ const current=session, ticket=Symbol();
+ d.familiesTicket=ticket; d.families=null; d.familiesError=false;
+ function update(){
+  if(franchiseDraft!==d||session!==current||d.familiesTicket!==ticket)return;
+  if(content.querySelector('#families-roster'))openFranchiseCard('families');
+  else if(content.querySelector('[data-card="families"].setup-card'))franchiseDashboard();
+ }
+ update();
+ try{
+  const data=await requestAPI('no_franchise_families?franchise_id='+encodeURIComponent(d.id));
+  if(session!==current||ticket!==d.familiesTicket||!ensureSession())return;
+  if(data?.franchise?.id!==d.id)throw Error('Branch mismatch');
+  d.families=auditFamilies(data);
+ }catch(e){if(session!==current||ticket!==d.familiesTicket)return;d.familiesError=true;}
+ update();
 }
 async function loadAccounts(d){
  const current=session, ticket=Symbol();
@@ -526,6 +617,12 @@ function sectionStatus(card) {
     if(report.issues.length||!report.list.some(s=>s.visible)||report.list.some(s=>s.active&&s.plan.some(p=>p.action.startsWith('Review'))))return 'issue';
     return report.list.every(s=>s.plan.every(p=>p.action==='Ready'))?'complete':'partial';
   }
+  if(card.key==='families'&&franchiseDraft.id!==null){
+    const f=franchiseDraft.families;
+    if(franchiseDraft.familiesError||f?.errors.length)return 'issue';
+    if(!f||(!f.total&&!f.groups.length))return 'unstarted';
+    return f.active&&!f.warnings.length?'complete':'partial';
+  }
   if(card.key==='accounts'&&franchiseDraft.id!==null){
     const d=franchiseDraft;
     if(d.accountsError||d.accounts?.some(r=>r.issues.length))return 'issue';
@@ -581,7 +678,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='accounts'&&existing?accountsLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?accountsLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -670,6 +767,10 @@ function openFranchiseCard(key,working) {
     content.innerHTML=editorHeader(card)+'<section id="session-directory">'+sessionView(franchiseDraft)+'</section>';
     drawPlan();icons();return;
   }
+  if(key==='families'&&franchiseDraft.id!==null){
+    content.innerHTML=editorHeader(card)+'<section id="families-roster">'+familyView(franchiseDraft)+'</section>';
+    icons();return;
+  }
   if(key==='accounts'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="accounts-roster">'+accountsHTML(franchiseDraft)+'</section>';
     icons();return;
@@ -699,6 +800,7 @@ function openFranchiseCard(key,working) {
 function franchiseAction(button) {
   const action=button.dataset.action;
   if(action==='sessions-refresh'){void loadSchedules(franchiseDraft);return true;}
+  if(action==='families-refresh'){void loadFamilies(franchiseDraft);return true;}
   if(action==='accounts-refresh'){void loadAccounts(franchiseDraft);return true;}
   if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
   if(action==='open-existing'){
