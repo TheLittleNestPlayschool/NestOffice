@@ -227,6 +227,7 @@ async function openExisting(record){
   selectDraft(data.franchise);
   franchiseDashboard();
   void loadStaff(franchiseDraft);
+  void loadAccounts(franchiseDraft);
   void loadSchedules(franchiseDraft);
  }catch(e){
   if(!host.isConnected||session!==current)return;
@@ -320,6 +321,50 @@ function rosterHTML(d){
  return '<tr><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
  '<tr><td colspan="7" style="padding-top:0;border-top:0"><details><summary style="cursor:pointer">Employment details · '+account+'</summary><div class="franchise-notice">Admin type ID · '+value(t.admin_type_id)+'<br>Address · '+value([t.address,t.brgy,t.city].filter(Boolean).join(', '))+'<br>Inactivation comments · '+value(t.inactivation_reason_comments)+'</div></details></td></tr>';
  }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Account checks match this branch’s NestGuide users by teacher ID.</p>';
+}
+function auditAccounts(rows){
+ return rows.map(({account:a,teacher:t})=>{
+  const issues=[];
+  if(a.is_active){
+   if(!t||!a.teacher_id||a.teacher_id!==t.id)issues.push('Missing or invalid teacher link');
+   else{
+    if(!t.is_active)issues.push('Inactive staff record');
+    if(t.franchise_id!==a.franchise_id)issues.push('Branch mismatch');
+    if(t.admin_type_id!==a.admin_type_id)issues.push('Admin type mismatch');
+   }
+   if(a.teacher_id&&rows.filter(r=>r.account.is_active&&r.account.teacher_id===a.teacher_id).length>1)issues.push('Multiple active accounts');
+  }
+  return {a,t,issues};
+ });
+}
+function accountsLabel(d){
+ if(d.accountsError)return 'Accounts unavailable · Open to retry';
+ if(!d.accounts)return 'Loading accounts…';
+ return d.accounts.filter(r=>r.a.is_active).length+' active · '+d.accounts.filter(r=>r.issues.length).length+' to review';
+}
+function accountsHTML(d){
+ const head='<div class="franchise-top"><strong>'+safe(d.record.name)+' · NestGuide · '+accountsLabel(d)+'</strong><button class="outline" data-action="accounts-refresh">Refresh accounts</button></div>';
+ if(!d.accounts?.length)return head+(d.accounts?'<p>No NestGuide accounts at this branch.</p>':'');
+ return head+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Account</th><th>Status</th><th>Staff record</th><th>Branch ID (account / staff)</th><th>Admin type (account / staff)</th><th>Review</th></tr></thead><tbody>'+
+ d.accounts.map(({a,t,issues})=>'<tr><td><strong>'+safe(a.name)+' #'+safe(a.id)+'</strong><br>'+safe(a.email)+'</td><td>'+(a.is_active?'Active':'Inactive')+'</td><td>'+safe(t?t.first_name+' '+t.last_name:'Missing')+' #'+safe(a.teacher_id??'—')+'</td><td>'+safe(a.franchise_id)+' / '+safe(t?.franchise_id??'—')+'</td><td>'+safe(a.admin_type_id)+' / '+safe(t?.admin_type_id??'—')+'</td><td>'+(issues.length?issues.join('<br>'):a.is_active?'Linked':'—')+'</td></tr>').join('')+
+ '</tbody></table></div><p>Read only. Checks active NestGuide accounts at this branch. See Teachers & Staff for missing accounts.</p>';
+}
+async function loadAccounts(d){
+ const current=session, ticket=Symbol();
+ d.accountsTicket=ticket; d.accounts=null; d.accountsError=false;
+ function update(){
+  if(franchiseDraft!==d||session!==current||d.accountsTicket!==ticket)return;
+  if(content.querySelector('#accounts-roster'))openFranchiseCard('accounts');
+  else if(content.querySelector('[data-card="accounts"].setup-card'))franchiseDashboard();
+ }
+ update();
+ try{
+  const data=await requestAPI('no_franchise_accounts?franchise_id='+encodeURIComponent(d.id));
+  if(session!==current||ticket!==d.accountsTicket||!ensureSession())return;
+  if(data?.franchise?.id!==d.id||!Array.isArray(data.accounts)||data.accounts.some(t=>t?.account?.franchise_id!==d.id||typeof t.account.is_active!=='boolean'))throw Error('Roster mismatch');
+  d.accounts=auditAccounts(data.accounts);
+ }catch(e){if(session!==current||ticket!==d.accountsTicket)return;d.accountsError=true;}
+ update();
 }
 async function loadStaff(d){
  const current=session, ticket=Symbol();
@@ -450,6 +495,12 @@ function sectionStatus(card) {
     if(report.issues.length||!report.list.some(s=>s.visible)||report.list.some(s=>s.active&&s.plan.some(p=>p.action.startsWith('Review'))))return 'issue';
     return report.list.every(s=>s.plan.every(p=>p.action==='Ready'))?'complete':'partial';
   }
+  if(card.key==='accounts'&&franchiseDraft.id!==null){
+    const d=franchiseDraft;
+    if(d.accountsError||d.accounts?.some(r=>r.issues.length))return 'issue';
+    if(!d.accounts?.length)return 'unstarted';
+    return d.accounts.some(r=>r.a.is_active)?'complete':'partial';
+  }
   if(card.key==='teachers'&&franchiseDraft.id!==null){
     if(franchiseDraft.staffError)return 'issue';
     if(!franchiseDraft.staff?.length)return 'unstarted';
@@ -499,7 +550,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='accounts'&&existing?accountsLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -588,6 +639,10 @@ function openFranchiseCard(key,working) {
     content.innerHTML=editorHeader(card)+'<section id="session-directory">'+sessionView(franchiseDraft)+'</section>';
     drawPlan();icons();return;
   }
+  if(key==='accounts'&&franchiseDraft.id!==null){
+    content.innerHTML=editorHeader(card)+'<section id="accounts-roster">'+accountsHTML(franchiseDraft)+'</section>';
+    icons();return;
+  }
   if(key==='teachers'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="staff-roster">'+rosterHTML(franchiseDraft)+'</section>';
     icons();return;
@@ -613,6 +668,7 @@ function openFranchiseCard(key,working) {
 function franchiseAction(button) {
   const action=button.dataset.action;
   if(action==='sessions-refresh'){void loadSchedules(franchiseDraft);return true;}
+  if(action==='accounts-refresh'){void loadAccounts(franchiseDraft);return true;}
   if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
   if(action==='open-existing'){
     const record=directory.find(r=>r.id===Number(button.dataset.id));
