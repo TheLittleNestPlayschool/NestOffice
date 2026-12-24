@@ -350,6 +350,9 @@ function accountsHTML(d){
  d.accounts.map(({a,t,issues})=>'<tr><td><strong>'+safe(a.name)+' #'+safe(a.id)+'</strong><br>'+safe(a.email)+'</td><td>'+(a.is_active?'Active':'Inactive')+'</td><td>'+safe(t?t.first_name+' '+t.last_name:'Missing')+' #'+safe(a.teacher_id??'—')+'</td><td>'+safe(a.franchise_id)+' / '+safe(t?.franchise_id??'—')+'</td><td>'+safe(a.admin_type_id)+' / '+safe(t?.admin_type_id??'—')+'</td><td>'+(issues.length?issues.join('<br>'):a.is_active?'Linked':'—')+'</td></tr>').join('')+
  '</tbody></table></div><p>Read only. Checks active NestGuide accounts at this branch. See Teachers & Staff for missing accounts.</p>';
 }
+function familyParentName(p){
+ return String(p.full_name||'').trim()||[p.first_name,p.last_name].map(n=>String(n||'').trim()).filter(Boolean).join(' ')||'Unnamed parent #'+p.id;
+}
 function auditFamilies({franchise,parents,students,sessions}){
  for(const rows of [parents,students,sessions]){
   if(!Array.isArray(rows)||rows.some(r=>r?.franchise_id!==franchise.id||!Number.isInteger(r.id)||typeof r.is_active!=='boolean')||new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Invalid branch response');
@@ -395,8 +398,8 @@ function auditFamilies({franchise,parents,students,sessions}){
  for(const [k,slot] of slots)for(const [day,c] of slot)if(c&&c.count>c.limit)errors.push(k+' '+day+' · over capacity '+c.count+'/'+c.limit);
  for(const {p,kids} of groups.values()){
   if(!p.is_active)continue;
-  if(!kids.some(x=>x.child.is_active))warnings.push('Parent #'+p.id+' · no active children');
-  if(!String(p.phone||'').trim()&&!String(p.email||'').trim())warnings.push('Parent #'+p.id+' · no phone or email');
+  if(!kids.some(x=>x.child.is_active))warnings.push(familyParentName(p)+(kids.length?' · all children inactive':' · no children linked at this branch'));
+  if(!String(p.phone||'').trim()&&!String(p.email||'').trim())warnings.push(familyParentName(p)+' · no phone or email');
  }
  const active=students.filter(x=>x.is_active).length;
  return {groups:[...groups.values()].sort((a,b)=>Number(b.p.is_active)-Number(a.p.is_active)),orphans,slots,errors,warnings,active,total:students.length,parents:parents.filter(p=>p.is_active).length};
