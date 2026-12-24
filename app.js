@@ -420,7 +420,7 @@ function scheduleReport(records,hours){
    else if(!active.length)action='Review inactive';
    else if(active[0].display!==classroom(k))action='Review display';
    else if(classroom(k)&&(!Number.isInteger(+active[0].max_students)||+active[0].max_students<=0))action='Review capacity';
-   if(matches.length>1)issues.push(slot.range+' '+dayLabel(k)+' · '+ids+(active.length>1?' · duplicate active records':' · historical overlap'));
+   if(active.length>1)issues.push(slot.range+' '+dayLabel(k)+' · '+active.map(r=>'#'+r.id).join(', ')+' · duplicate active records');
    return {k,ids,action,capacity:active.length===1?active[0].max_students:null};
   });
   if(slot.active&&Number(hours)>0&&minutes(slot.end)-minutes(slot.start)!==Math.round(hours*60))issues.push(slot.range+' differs from the branch session length');
