@@ -58,7 +58,7 @@ function showLogin(message='') {
   clearTimeout(expiryTimer);
   expiryTimer = null;
   session = null;
-  franchiseDraft = null;
+  franchiseDraft = null; drafts.clear(); directory=[];
   shell.hidden = true;
   content.replaceChildren();
   profile.replaceChildren();
@@ -184,6 +184,8 @@ function newFranchiseDraft(record=null) {
 }
 function cardData(card) {
   if (franchiseDraft.sections[card.key] !== undefined) return franchiseDraft.sections[card.key];
+  if(card.key==='training')return {...blankRow(card),training_mode:franchiseDraft.record?.training_mode===true};
+  if(card.key==='schedules'&&franchiseDraft.id!==null)return [];
   if (card.key==='schedules') return [
     {start:'09:00',end:'10:30',mwf_capacity:'10',tths_capacity:'10'},
     {start:'11:00',end:'12:30',mwf_capacity:'10',tths_capacity:'10'},
@@ -247,16 +249,52 @@ function franchiseDashboard(record=null,notice='') {
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
     '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+c.desc+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
-    '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Interface preview only. Draft changes stay in this session; no Xano records are created or updated. Use sample information only.')+'</div>';
+    '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Only the branch list and status flags load from Xano. Card progress and edits are session-only. Use sample information.')+'</div>';
   icons();
 }
-function franchiseList(mode) {
-  const overview=mode==='overview';
-  content.innerHTML=franchiseTop(overview?'Onboarding Overview':'Manage Franchises',mode)+
-    (overview?'<div class="franchise-summary"><div><div class="metric-label">Operating franchises</div><div class="metric-value">—</div></div><div><div class="metric-label">Awaiting onboarding</div><div class="metric-value">—</div></div><div><div class="metric-label">Onboarded</div><div class="metric-value">—</div></div><div><div class="metric-label">Training mode</div><div class="metric-value">—</div></div></div>':'')+
-    '<div class="franchise-list"><table><thead><tr><th>Franchise</th><th>Business status</th><th>Onboarding</th><th>Training</th><th>Completion</th><th></th></tr></thead><tbody><tr><td colspan="6" class="empty-state">Franchise records will appear once the Xano franchise list API is connected.</td></tr></tbody></table></div>'+
-    (franchiseDraft&&franchiseDraft.id===null?'<div class="franchise-notice"><button class="link" data-action="franchise-tab" data-tab="add">Continue new franchise draft '+icon('chevron-right')+'</button></div>':'');
-  icons();
+const drafts=new Map();
+let directory=[];
+function selectDraft(r=null){
+ const id=r?.id??null;
+ if(!drafts.has(id))drafts.set(id,newFranchiseDraft(r));
+ franchiseDraft=drafts.get(id);
+ if(r){
+   franchiseDraft.record=r;
+   if(!franchiseDraft.saved.has('information'))franchiseDraft.sections.information=newFranchiseDraft(r).sections.information;
+ }
+}
+function totals(rows){
+ const active=rows.filter(r=>r.status==='active'&&!r.training_mode);
+ return [['Operating franchises',active.length],['Operating · awaiting onboarding',active.filter(r=>!r.is_onboarded).length],['Operating · onboarded',active.filter(r=>r.is_onboarded).length],['Training mode',rows.filter(r=>r.training_mode).length]];
+}
+async function franchiseList(mode){
+ const overview=mode==='overview';
+ content.innerHTML=franchiseTop(overview?'Onboarding Overview':'Manage Franchises',mode)+'<section id="directory">Loading franchises…</section>';
+ icons();
+ const host=content.querySelector('#directory'),current=session;
+ directory=[];
+ try{
+  const data=await requestAPI('no_franchise_list');
+  if(!host.isConnected||session!==current||!ensureSession())return;
+  if(!Array.isArray(data?.franchises)||data.franchises.some(r=>!Number.isInteger(r?.id)||typeof r.training_mode!=='boolean'||typeof r.is_onboarded!=='boolean'))throw Error('Unexpected response');
+  directory=data.franchises.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))||a.id-b.id);
+ }catch(e){
+  if(host.isConnected&&session===current)host.innerHTML='<p role="alert">Could not load franchises.</p><button class="outline" data-action="franchise-tab" data-tab="'+mode+'">Retry</button>';
+  return;
+ }
+ host.innerHTML=(overview?'<div class="franchise-summary">'+totals(directory).map(([label,n])=>'<div><div class="metric-label">'+label+'</div><div class="metric-value">'+n+'</div></div>').join('')+'</div>':'')+
+ '<div class="franchise-top"><input type="search" class="franchise-filter" style="max-width:250px" placeholder="Search by name or ID" aria-label="Search by name or ID"><select class="franchise-filter" style="max-width:230px" aria-label="Filter franchises"><option value="all">All franchises</option><option value="waiting">Operating · awaiting onboarding</option><option value="live">Operating · onboarded</option><option value="training">Training mode</option></select><span class="sub" id="count" aria-live="polite"></span></div>'+
+ '<div class="franchise-list" style="overflow-x:auto"><table><thead><tr><th>ID</th><th>Franchise</th><th>Business status</th><th>Onboarding</th><th>Training mode</th><th>Action</th></tr></thead><tbody></tbody></table></div>'+
+ (drafts.has(null)?'<button class="link" data-action="franchise-tab" data-tab="add">Continue new franchise draft</button>':'');
+ const search=host.querySelector('input'),filter=host.querySelector('select');
+ function render(){
+  const q=search.value.trim().toLowerCase();
+  const rows=directory.filter(r=>(String(r.name).toLowerCase().includes(q)||String(r.id)===q)&&(filter.value==='all'||(filter.value==='training'?r.training_mode:!r.training_mode&&r.status==='active'&&r.is_onboarded===(filter.value==='live'))));
+  host.querySelector('#count').textContent=rows.length+' of '+directory.length+' records';
+  host.querySelector('tbody').innerHTML=rows.map(r=>'<tr><td>'+r.id+'</td><td>'+safe(r.name)+'</td><td>'+safe(String(r.status||'Unknown').replaceAll('_',' ').replace(/^./,x=>x.toUpperCase()))+'</td><td>'+(r.is_onboarded?'Onboarded':'Not onboarded')+'</td><td>'+(r.training_mode?'On':'Off')+'</td><td><button class="link" data-action="open-existing" data-id="'+r.id+'">Open</button></td></tr>').join('')||'<tr><td colspan="6" class="empty-state">No matching franchises</td></tr>';
+ }
+ search.oninput=filter.onchange=render;
+ render();
 }
 function fieldHtml(f,index,value) {
   const name='f_'+index+'_'+f.key;
@@ -265,7 +303,7 @@ function fieldHtml(f,index,value) {
   const label=safe(f.label);
   if(f.type==='checkbox')return '<label class="field wide check-field"><span><input type="checkbox" '+attr+' '+(value===true?'checked':'')+'> '+label+'</span></label>';
   let el='';
-  if(f.type==='select')el='<select '+attr+'><option value="">Select…</option>'+f.options.map(o=>'<option value="'+safe(o)+'" '+(String(o).toLowerCase()===String(value??'').toLowerCase()?'selected':'')+'>'+safe(o)+'</option>').join('')+'</select>';
+  if(f.type==='select')el='<select '+attr+'><option value="">Select…</option>'+(value&&!f.options.some(o=>o.toLowerCase()===String(value).toLowerCase())?[value,...f.options]:f.options).map(o=>'<option value="'+safe(o)+'" '+(String(o).toLowerCase()===String(value??'').toLowerCase()?'selected':'')+'>'+safe(o)+'</option>').join('')+'</select>';
   else if(f.type==='textarea')el='<textarea '+attr+'>'+val+'</textarea>';
   else el='<input '+attr+' type="'+f.type+'" value="'+val+'" '+(f.type==='number'?'min="0" step="any"':'')+'>';
   return '<label class="field '+(f.type==='textarea'?'wide':'')+'">'+label+el+'</label>';
@@ -296,7 +334,7 @@ function openFranchiseCard(key,working) {
   if(key==='validation'){
     html+='<div class="franchise-form"><div class="validation-list">'+validationChecks.map(label=>'<div class="validation-row">'+icon('circle')+'<span>'+safe(label)+'</span><span class="setup-state">Not checked</span></div>').join('')+'</div><div class="form-actions"><button class="primary" disabled>Run validation</button></div></div><div class="franchise-notice">The validation API must check existing Xano records before activation.</div>';
   } else if(key==='activation'){
-    html+='<div class="franchise-form"><div class="validation-list"><div class="validation-row">Business status<span class="setup-state">'+safe(franchiseDraft.sections.information?.status||'Not set')+'</span></div><div class="validation-row">Software onboarding<span class="setup-state">Not activated</span></div><div class="validation-row">System validation<span class="setup-state">Not checked</span></div><div class="validation-row">Training requirements<span class="setup-state">Not checked</span></div></div><div class="form-actions"><button class="primary" disabled>Approve onboarding</button></div></div><div class="franchise-notice">Activation will update onboarding independently from business status after server-side validation.</div>';
+    html+='<div class="franchise-form"><div class="validation-list"><div class="validation-row">Business status<span class="setup-state">'+safe(franchiseDraft.sections.information?.status||'Not set')+'</span></div><div class="validation-row">Software onboarding<span class="setup-state">'+(franchiseDraft.record?.is_onboarded?'Onboarded':'Not onboarded')+'</span></div><div class="validation-row">System validation<span class="setup-state">Not checked</span></div><div class="validation-row">Training requirements<span class="setup-state">Not checked</span></div></div><div class="form-actions"><button class="primary" disabled>Approve onboarding</button></div></div><div class="franchise-notice">Activation will update onboarding independently from business status after server-side validation.</div>';
   } else {
     const data=working??cardData(card);
     const rows=card.repeat?data:[data];
@@ -312,9 +350,14 @@ function openFranchiseCard(key,working) {
 }
 function franchiseAction(button) {
   const action=button.dataset.action;
+  if(action==='open-existing'){
+    const record=directory.find(r=>r.id===Number(button.dataset.id));
+    if(record){selectDraft(record);franchiseDashboard();}
+    return true;
+  }
   if(action==='franchise-tab'){
     if(button.dataset.tab==='add'){
-      if(franchiseDraft?.id!==null)franchiseDraft=newFranchiseDraft();
+      selectDraft();
       franchiseDashboard();
     }else franchiseList(button.dataset.tab);
     return true;
@@ -358,7 +401,7 @@ function tile(m){return '<div class="tile"><div class="tilehead"><div class="til
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function modulePage(name){if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
-function operation(op,m){if(op==='Add Franchise'&&m==='Franchises'){if(franchiseDraft?.id!==null)franchiseDraft=newFranchiseDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+function operation(op,m){if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
 root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
