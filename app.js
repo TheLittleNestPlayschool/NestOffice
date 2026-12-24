@@ -227,6 +227,7 @@ async function openExisting(record){
   selectDraft(data.franchise);
   franchiseDashboard();
   void loadStaff(franchiseDraft);
+  void loadSchedules(franchiseDraft);
  }catch(e){
   if(!host.isConnected||session!==current)return;
   message.textContent=e.status===404?'Franchise not found.':'Could not load this franchise.';
@@ -316,7 +317,118 @@ async function loadStaff(d){
  }catch(e){if(session!==current||ticket!==d.staffTicket)return;d.staffError=true;}
  update();
 }
+
+const weekdays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const patterns=Array.from({length:63},(_,i)=>weekdays.map((_,j)=>j).filter(j=>(i+1)&(1<<j)).join('')).filter(k=>k.length<=3).sort((a,b)=>a.length-b.length||a.localeCompare(b));
+const classroom=k=>k==='024'||k==='135';
+const dayLabel=k=>k.split('').map(i=>weekdays[i].slice(0,3)).join(' / ');
+function scheduleReport(records,hours){
+ const slots=new Map(),issues=[],seen=new Set();
+ const time=v=>/^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(v)?v.slice(0,5):'';
+ const minutes=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
+ for(const r of records){
+  const start=time(r.start_time_slot),end=time(r.end_time_slot);
+  const days=Array.isArray(r.scheduled_days)?r.scheduled_days.map(x=>weekdays.findIndex(w=>w.toLowerCase()===String(x).trim().toLowerCase())).sort():[];
+  const key=days.join(''),id='#'+r.id;
+  if(seen.has(r.id)){issues.push(id+' repeated in response');continue;}
+  seen.add(r.id);
+  if(!start||!end||end<=start||!patterns.includes(key)){issues.push(id+' invalid time or unsupported days');continue;}
+  if(typeof r.is_active!=='boolean'||typeof r.display!=='boolean')issues.push(id+' missing active or display flag');
+  if(r.display===true&&!classroom(key))issues.push(id+' unexpected displayed day combination');
+  if(r.display===true&&r.is_active===false)issues.push(id+' inactive but displayed');
+  const range=start+'–'+end;
+  if(!slots.has(range))slots.set(range,{range,start,end,groups:new Map(),active:0,visible:0});
+  const slot=slots.get(range);
+  if(!slot.groups.has(key))slot.groups.set(key,[]);
+  slot.groups.get(key).push(r);
+  if(r.is_active===true){slot.active++;if(r.display===true)slot.visible++;}
+ }
+ const list=[...slots.values()].sort((a,b)=>a.range.localeCompare(b.range));
+ for(const slot of list){
+  slot.plan=patterns.map(k=>{
+   const matches=slot.groups.get(k)||[],active=matches.filter(r=>r.is_active===true);
+   const ids=matches.map(r=>'#'+r.id).join(', ');
+   let action='Ready';
+   if(!matches.length)action='Missing';
+   else if(active.length>1||matches.some(r=>typeof r.is_active!=='boolean'))action='Review conflict';
+   else if(!active.length)action='Review inactive';
+   else if(active[0].display!==classroom(k))action='Review display';
+   else if(classroom(k)&&(!Number.isInteger(+active[0].max_students)||+active[0].max_students<=0))action='Review capacity';
+   if(matches.length>1)issues.push(slot.range+' '+dayLabel(k)+' · '+ids+(active.length>1?' · duplicate active records':' · historical overlap'));
+   return {k,ids,action,capacity:active.length===1?active[0].max_students:null};
+  });
+  if(slot.active&&Number(hours)>0&&minutes(slot.end)-minutes(slot.start)!==Math.round(hours*60))issues.push(slot.range+' differs from the branch session length');
+  for(const other of list){
+   if(other===slot)break;
+   if(slot.active&&other.active&&slot.start<other.end)issues.push(other.range+' overlaps '+slot.range);
+  }
+ }
+ return {list,issues,records};
+}
+function sessionLabel(d){
+ if(d.scheduleError)return 'Sessions unavailable · Retry';
+ if(!d.report)return 'Loading sessions…';
+ const rows=d.report.records;
+ return rows.filter(r=>r.is_active===true&&r.display===true).length+' classrooms · '+rows.filter(r=>r.is_active===true&&r.display===false).length+' active hidden · '+rows.filter(r=>r.is_active===false).length+' inactive';
+}
+function previewPlan(report,selected){
+ const slots=report.list.filter((_,i)=>selected.includes(i));
+ if(!slots.length)return '<p class="franchise-notice">Select a time range to preview combinations.</p>';
+ const plan=slots.flatMap(s=>s.plan.map(p=>({...p,range:s.range})));
+ const missing=plan.filter(p=>p.action==='Missing').length;
+ const ready=plan.filter(p=>p.action==='Ready').length;
+ const review=plan.length-ready-missing;
+ const summary=plan.length+' expected · '+slots.length*2+' displayed · '+slots.length*39+' hidden';
+ const head='<div class="schedule-preview"><strong>'+summary+'</strong><br>'+ready+' ready · '+missing+' missing · '+review+' require review</div>';
+ return head+slots.map(s=>'<details><summary style="cursor:pointer;padding:7px 0">'+s.range+' · '+s.plan.filter(p=>p.action==='Missing').length+' missing · '+s.plan.filter(p=>p.action.startsWith('Review')).length+' to review</summary>'+sessionTable(['Days','Expected','Existing IDs','Preview'],s.plan.map(p=>[dayLabel(p.k),classroom(p.k)?'Displayed':'Hidden',p.ids||'—',p.action]))+'</details>').join('');
+}
+function sessionTable(labels,rows){
+ return '<div class="franchise-list" style="overflow:auto"><table><thead><tr>'+labels.map(v=>'<th>'+safe(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+safe(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function sessionView(d){
+ const refresh='<button class="outline" data-action="sessions-refresh">Refresh sessions</button>';
+ if(d.scheduleError)return '<p role="alert">Could not load sessions for this franchise.</p>'+refresh;
+ if(!d.report)return '<p role="status">Loading sessions…</p>';
+ const {list,issues,records}=d.report;
+ const summary='<div class="franchise-top"><strong>'+safe(d.record.name)+' · '+sessionLabel(d)+'</strong>'+refresh+'</div>';
+ const classrooms=list.flatMap(s=>s.plan.filter(p=>classroom(p.k)).map(p=>[s.range,dayLabel(p.k),p.ids||'—',p.action==='Ready'?p.capacity:'—',p.action]));
+ const raw=records.slice().sort((a,b)=>a.id-b.id).map(r=>[r.id,r.name,r.start_time_slot,r.end_time_slot,Array.isArray(r.scheduled_days)?r.scheduled_days.join(', '):'—',r.max_students,r.is_active===true?'Active':r.is_active===false?'Inactive':'Unknown',r.display===true?'Displayed':r.display===false?'Hidden':'Unknown']);
+ return summary+(classrooms.length?sessionTable(['Time','Classroom days','Matching IDs','Active seats','Status'],classrooms):'<p>No valid time ranges found.</p>')+
+ (issues.length?'<details open><summary style="cursor:pointer;margin:10px 0">Checks to review ('+issues.length+')</summary><ul>'+issues.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ul></details>':'')+
+ '<div class="panel" style="margin-top:12px"><h2>Generation preview</h2><p class="sub">Select the actual branch time slots. Only ranges with active displayed records are preselected. Inactive matches need review before reuse. No changes will be applied.</p>'+
+ '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px">'+list.map((s,i)=>'<label><input type="checkbox" data-range="'+i+'" '+(s.visible?'checked':'')+'> '+s.range+(s.visible?'':' (unconfirmed)')+'</label>').join('')+'</div><div id="generation-plan"></div></div>'+
+ '<details><summary style="cursor:pointer">All session records ('+records.length+')</summary>'+sessionTable(['ID','Name','Start','End','Days','Limit','Status','Visibility'],raw)+'</details>';
+}
+function drawPlan(){
+ const target=content.querySelector('#generation-plan');
+ if(target&&franchiseDraft?.report)target.innerHTML=previewPlan(franchiseDraft.report,[...content.querySelectorAll('[data-range]:checked')].map(el=>Number(el.dataset.range)));
+}
+content.addEventListener('change',e=>{if(e.target.matches('[data-range]'))drawPlan();});
+async function loadSchedules(d){
+ const current=session,ticket=Symbol();
+ d.scheduleTicket=ticket;d.report=null;d.scheduleError=false;
+ function update(){
+  if(franchiseDraft!==d||session!==current||d.scheduleTicket!==ticket)return;
+  if(content.querySelector('#session-directory'))openFranchiseCard('schedules');
+  else if(content.querySelector('[data-card="schedules"].setup-card'))franchiseDashboard();
+ }
+ update();
+ try{
+  const data=await requestAPI('no_franchise_sessions?franchise_id='+encodeURIComponent(d.id));
+  if(session!==current||ticket!==d.scheduleTicket||!ensureSession())return;
+  if(data?.franchise?.id!==d.id||!Array.isArray(data.sessions)||data.sessions.some(r=>r?.franchise_id!==d.id))throw Error('Session mismatch');
+  d.report=scheduleReport(data.sessions,data.franchise.session_length);
+ }catch(e){if(session!==current||ticket!==d.scheduleTicket)return;d.scheduleError=true;}
+ update();
+}
 function sectionStatus(card) {
+  if(card.key==='schedules'&&franchiseDraft.id!==null){
+    const {report,scheduleError}=franchiseDraft;
+    if(scheduleError)return 'issue';
+    if(!report||!report.records.length)return 'unstarted';
+    if(report.issues.length||!report.list.some(s=>s.visible)||report.list.some(s=>s.active&&s.plan.some(p=>p.action.startsWith('Review'))))return 'issue';
+    return report.list.every(s=>s.plan.every(p=>p.action==='Ready'))?'complete':'partial';
+  }
   if(card.key==='teachers'&&franchiseDraft.id!==null){
     if(franchiseDraft.staffError)return 'issue';
     if(!franchiseDraft.staff?.length)return 'unstarted';
@@ -367,7 +479,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -452,6 +564,10 @@ function editorHeader(card) {
 function openFranchiseCard(key,working) {
   const card=cards.find(c=>c.key===key);
   if(!card || !franchiseDraft) return;
+  if(key==='schedules'&&franchiseDraft.id!==null){
+    content.innerHTML=editorHeader(card)+'<section id="session-directory">'+sessionView(franchiseDraft)+'</section>';
+    drawPlan();icons();return;
+  }
   if(key==='teachers'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="staff-roster">'+rosterHTML(franchiseDraft)+'</section>';
     icons();return;
@@ -476,6 +592,7 @@ function openFranchiseCard(key,working) {
 }
 function franchiseAction(button) {
   const action=button.dataset.action;
+  if(action==='sessions-refresh'){void loadSchedules(franchiseDraft);return true;}
   if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
   if(action==='open-existing'){
     const record=directory.find(r=>r.id===Number(button.dataset.id));
