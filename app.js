@@ -461,13 +461,44 @@ function sessionView(d){
  const raw=records.slice().sort((a,b)=>a.id-b.id).map(r=>[r.id,r.name,r.start_time_slot,r.end_time_slot,Array.isArray(r.scheduled_days)?r.scheduled_days.join(', '):'—',r.max_students,r.is_active===true?'Active':r.is_active===false?'Inactive':'Unknown',r.display===true?'Displayed':r.display===false?'Hidden':'Unknown']);
  return summary+(classrooms.length?sessionTable(['Time','Classroom days','Matching IDs','Active seats','Status'],classrooms):'<p>No valid time ranges found.</p>')+
  (issues.length?'<details open><summary style="cursor:pointer;margin:10px 0">Checks to review ('+issues.length+')</summary><ul>'+issues.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ul></details>':'')+
- '<div class="panel" style="margin-top:12px"><h2>Generation preview</h2><p class="sub">Select the actual branch time slots. Only ranges with active displayed records are preselected. Inactive matches need review before reuse. No changes will be applied.</p>'+
+ '<div class="panel" style="margin-top:12px"><h2>Generation preview</h2><p class="sub">Select the actual branch time slots. Only ranges with active displayed records are preselected. Inactive matches need review before reuse. Preview in Xano before confirming creation.</p>'+
  '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px">'+list.map((s,i)=>'<label><input type="checkbox" data-range="'+i+'" '+(s.visible?'checked':'')+'> '+s.range+(s.visible?'':' (unconfirmed)')+'</label>').join('')+'</div><div id="generation-plan"></div></div>'+
  '<details><summary style="cursor:pointer">All session records ('+records.length+')</summary>'+sessionTable(['ID','Name','Start','End','Days','Limit','Status','Visibility'],raw)+'</details>';
 }
 function drawPlan(){
- const target=content.querySelector('#generation-plan');
- if(target&&franchiseDraft?.report)target.innerHTML=previewPlan(franchiseDraft.report,[...content.querySelectorAll('[data-range]:checked')].map(el=>Number(el.dataset.range)));
+ const target=content.querySelector('#generation-plan'),d=franchiseDraft;
+ if(!target||!d?.report)return;
+ const selected=[...content.querySelectorAll('[data-range]:checked')].map(el=>Number(el.dataset.range));
+ target.innerHTML=previewPlan(d.report,selected)+'<div id="check-plan"></div>';
+ const box=target.querySelector('#check-plan');
+ if(!selected.length)return;
+ const ranges=selected.map(i=>d.report.list[i].range);
+ const current=session;
+ function button(label,fn){
+  const b=document.createElement('button');b.type='button';b.className='outline';b.textContent=label;b.onclick=fn;box.appendChild(b);
+ }
+ const valid=()=>box.isConnected&&d===franchiseDraft&&current===session;
+ async function check(previous){
+  if(!valid())return;
+  if(previous&&!window.confirm('Create '+previous.missing+' hidden enrollment combinations for '+d.record.name+'? Existing sessions will be preserved.'))return;
+  box.textContent=previous?'Creating combinations…':'Checking live sessions…';
+  try{
+   const data=await requestAPI('no_franchise_sessions_generate',{method:'POST',data:{franchise_id:d.id,ranges,apply_changes:!!previous,preview_signature:previous?.signature||''}});
+   if(!valid())return;
+   const p=data.plan;
+   if(data.franchise?.id!==d.id||!Array.isArray(p?.issues)||!Array.isArray(p.rows)||p.rows.length!==p.missing||!p.signature)throw Error();
+   if(p.issues.length){box.textContent=p.issues.join(' · ');return;}
+   if(previous){
+    if(p.write&&p.signature===previous.signature){await loadSchedules(d);if(d===franchiseDraft&&current===session&&content.querySelector('#generation-plan'))content.querySelector('#generation-plan').insertAdjacentHTML('afterbegin','<p role="status">Created '+Number(p.missing)+' hidden combinations.</p>');}
+    else box.textContent='Plan changed. Refresh sessions and preview again.';
+    return;
+   }
+   if(!p.missing){box.textContent='No missing combinations for these times.';return;}
+   box.innerHTML='<details><summary>Review '+p.missing+' proposed hidden sessions</summary><ul>'+p.rows.map(r=>'<li>'+safe(r.start_time_slot)+'–'+safe(r.end_time_slot)+' · '+safe(r.name)+' · limit '+safe(r.max_students)+'</li>').join('')+'</ul></details>';
+   button('Create '+p.missing+' hidden combinations',()=>check(p));
+  }catch(e){if(valid())box.textContent=previous?'Could not confirm the result. Refresh sessions before retrying.':'Preview unavailable. Check that the generation endpoint is published, then refresh sessions.';}
+ }
+ button('Preview in Xano',()=>check(null));
 }
 content.addEventListener('change',e=>{if(e.target.matches('[data-range]'))drawPlan();});
 async function loadSchedules(d){
