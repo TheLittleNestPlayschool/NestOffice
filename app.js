@@ -275,6 +275,27 @@ function staffSummary(rows,today=new Date(Date.now()+28800000).toISOString().sli
  const conflicts=active.filter(t=>lastWork(t)&&lastWork(t)<today);
  return {active:active.length,inactive:rows.length-active.length,conflicts};
 }
+function accountLinks(teachers,users,branch){
+ const checked=Array.isArray(users)&&users.every(u=>u&&u.franchise_id===branch&&Number.isInteger(u.id)&&typeof u.is_active==='boolean');
+ return teachers.map(t=>{
+  const linked=checked?users.filter(u=>u.teacher_id===t.id):[];
+  const active=linked.filter(u=>u.is_active);
+  const required=t.is_active&&t.admin_type_id===4;
+  let label='Account check pending';
+  if(checked){
+   if(active.length>1)label='Multiple active accounts: '+active.map(u=>'#'+u.id).join(', ');
+   else if(active.length===1)label='Active NestGuide account #'+active[0].id;
+   else label=linked.length?'Inactive NestGuide account':'No account linked at this branch';
+  }
+  return {...t,accountLabel:label,accountChecked:checked,accountIssue:checked&&required&&active.length!==1};
+ });
+}
+function staffState(rows){
+ if(!rows?.length)return 'unstarted';
+ if(staffSummary(rows).conflicts.length||rows.some(t=>t.accountIssue))return 'issue';
+ const teachers=rows.filter(t=>t.is_active&&t.admin_type_id===4);
+ return teachers.length&&teachers.every(t=>t.accountChecked)?'complete':'partial';
+}
 function staffLabel(d){
  if(d.staffError)return 'Roster unavailable · Open to retry';
  if(!d.staff)return 'Loading roster…';
@@ -295,10 +316,10 @@ function rosterHTML(d){
  rows.map(t=>{
  const name=[t.first_name,t.last_name].filter(Boolean).join(' ');
  const issue=a.conflicts.includes(t);
- const account=Number(t.user_id)>0?'User ID '+safe(t.user_id):'No user ID recorded';
+ const account=safe(t.accountLabel);
  return '<tr><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
  '<tr><td colspan="7" style="padding-top:0;border-top:0"><details><summary style="cursor:pointer">Employment details · '+account+'</summary><div class="franchise-notice">Admin type ID · '+value(t.admin_type_id)+'<br>Address · '+value([t.address,t.brgy,t.city].filter(Boolean).join(', '))+'<br>Inactivation comments · '+value(t.inactivation_reason_comments)+'</div></details></td></tr>';
- }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Active counts follow is_active. A user ID alone does not confirm NestGuide access.</p>';
+ }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Account checks match this branch’s NestGuide users by teacher ID.</p>';
 }
 async function loadStaff(d){
  const current=session, ticket=Symbol();
@@ -313,7 +334,7 @@ async function loadStaff(d){
   const data=await requestAPI('no_franchise_teachers?franchise_id='+encodeURIComponent(d.id));
   if(session!==current||ticket!==d.staffTicket||!ensureSession())return;
   if(data?.franchise?.id!==d.id||!Array.isArray(data.teachers)||data.teachers.some(t=>t?.franchise_id!==d.id||typeof t.is_active!=='boolean'))throw Error('Roster mismatch');
-  d.staff=data.teachers;
+  d.staff=accountLinks(data.teachers,data.users,d.id);
  }catch(e){if(session!==current||ticket!==d.staffTicket)return;d.staffError=true;}
  update();
 }
@@ -432,8 +453,7 @@ function sectionStatus(card) {
   if(card.key==='teachers'&&franchiseDraft.id!==null){
     if(franchiseDraft.staffError)return 'issue';
     if(!franchiseDraft.staff?.length)return 'unstarted';
-    const a=staffSummary(franchiseDraft.staff);
-    return a.conflicts.length||!a.active?'issue':'partial';
+    return staffState(franchiseDraft.staff);
   }
   if (!franchiseDraft?.saved.has(card.key)){
     const source=franchiseDraft.sections[card.key];
