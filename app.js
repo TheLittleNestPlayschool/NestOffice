@@ -5,6 +5,7 @@ const modules=[
 {group:'Operations',name:'Enrollments',icon:'clipboard-list',desc:'Enrollments, renewals, transfers and withdrawals.',add:'Add Enrollment',ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Pause or Withdraw Enrollment']},
 {group:'Operations',name:'Students',icon:'graduation-cap',desc:'Student profiles, records and learning history.',add:'Add Student',ops:['Add Student','Edit Student','Manage Student Media','Correct Learning Records','Merge Duplicate Students']},
 {group:'Operations',name:'Parents & Families',icon:'users-round',desc:'Family records, relationships and NestHome accounts.',add:'Add Parent',ops:['Add Parent','Edit Parent','Link Family Members','Manage NestHome Accounts','Merge Duplicate Families']},
+{group:'Operations',name:'Parent Follow-ups',icon:'message-square-heart',desc:'Inactive families, exit surveys and follow-up.',ops:[]},
 {group:'Operations',name:'Teachers & Staff',icon:'contact-round',desc:'Staff profiles, branch assignments and accounts.',add:'Add Teacher',ops:['Add Teacher','Edit Teacher','Assign or Transfer Teacher','Manage NestGuide Accounts','Manage Staff Records']},
 {group:'Operations',name:'Sessions & Schedules',icon:'calendar-days',desc:'Class times, capacities, calendars and holidays.',add:'Add Session',ops:['Add Session','Edit Session','Change Schedule','Manage Capacity','Manage Calendars & Holidays']},
 {group:'Operations',name:'Attendance',icon:'calendar-check',desc:'Review attendance and correct missing records.',add:'Add Attendance',ops:['Add Attendance','Edit Attendance','Correct Trial Attendance','Manage Makeup Sessions']},
@@ -58,7 +59,7 @@ function showLogin(message='') {
   clearTimeout(expiryTimer);
   expiryTimer = null;
   session = null;
-  franchiseDraft = null; drafts.clear(); directory=[];
+  franchiseDraft = null; drafts.clear(); directory=[]; pfState={status:'pending',branch:'',page:1,branches:[],names:new Map()};
   shell.hidden = true;
   content.replaceChildren();
   profile.replaceChildren();
@@ -99,6 +100,7 @@ async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
       if (authenticated && response.status === 401) showLogin('Please sign in again.');
       const error = new Error('API request failed');
       error.status = response.status;
+      try {const body=await response.json();if(typeof body?.message==='string')error.detail=body.message;}catch(_){}
       throw error;
     }
     if(path.startsWith('no_franchise_get?'))return parseDetail(await response.text());
@@ -907,14 +909,147 @@ content.addEventListener('input',event=>{
   }
 });
 
+
+/* Parent follow-ups — authenticated NestOffice APIs, using the existing office session. */
+const pfStatuses={pending:'Pending',reviewing:'Reviewing',contact_scheduled:'Contact scheduled',contacted:'Contacted',survey_sent:'Survey sent',survey_completed:'Survey completed',closed:'Closed',no_contact_required:'No contact required'};
+const pfLang={en:'English',tl:'Tagalog',ceb:'Bisaya'};
+const pfArray=v=>Array.isArray(v)?v:[];
+const pfStatus=v=>pfStatuses[v]||String(v||'').replaceAll('_',' ');
+const pfDate=(v,withTime=false)=>{
+ if(!v||v==='0')return '—';
+ if(/^\d{4}-\d{2}-\d{2}$/.test(String(v)))return String(v);
+ const d=new Date(/^\d+$/.test(String(v))?Number(v):v);
+ return Number.isNaN(+d)?'—':d.toLocaleString('en-PH',{timeZone:'Asia/Manila',year:'numeric',month:'short',day:'numeric',...(withTime?{hour:'numeric',minute:'2-digit'}:{})});
+};
+const pfText=v=>v==null||v===''?'—':typeof v==='object'?JSON.stringify(v):String(v);
+const pfPair=(label,v)=>'<div class="validation-row"><strong>'+safe(label)+'</strong><span style="margin-left:auto;text-align:right;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0">'+safe(pfText(v))+'</span></div>';
+const pfPanel=(title,body)=>'<section class="panel" style="margin-bottom:14px;padding:16px;overflow-wrap:anywhere"><h2>'+safe(title)+'</h2>'+body+'</section>';
+const pfTable=(labels,rows)=>'<div class="franchise-list" style="overflow:auto"><table><thead><tr>'+labels.map(x=>'<th>'+safe(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+const pfRow=cols=>'<tr>'+cols.map(x=>'<td>'+safe(pfText(x))+'</td>').join('')+'</tr>';
+const pfOption=(value,label,selected)=>'<option value="'+safe(value)+'"'+(String(value)===String(selected)?' selected':'')+'>'+safe(label)+'</option>';
+const pfSurveyStatus=s=>s.status==='completed'?'Completed':s.status==='in_progress'?'In progress':s.status==='sent'?(s.opened_at?'Opened':'Sent'):s.status==='created'?'Not sent':pfStatus(s.status);
+function pfHead(title,back=true){return (back?'<button type="button" class="back" data-pf="list">← Parent Follow-ups</button>':'<button type="button" class="back" data-page="Dashboard">← Dashboard</button>')+'<div class="heading"><div><h1>'+safe(title)+'</h1><p class="sub">Family feedback and head office follow-up</p></div></div>'}
+let pfState={status:'pending',branch:'',page:1,branches:[],names:new Map()};
+function pfLive(host,current){return host.isConnected&&session===current&&ensureSession()}
+function pfError(e){return e.status===401?'Please sign in again.':e.detail||'Unable to complete the request. Please try again.'}
+async function pfGet(path,params={}){const q=new URLSearchParams(params).toString();const r=await requestAPI(path+(q?'?'+q:''));if(!r?.success)throw Error('Unexpected response');return r}
+async function pfPost(path,data){const r=await requestAPI(path,{method:'POST',data});if(!r?.success)throw Error('Unexpected response');return r}
+async function pfBranches(host,current){
+ if(pfState.branches.length)return pfState.branches;
+ const r=await requestAPI('no_franchise_list');
+ if(!pfLive(host,current))return [];
+ if(!Array.isArray(r?.franchises))throw Error('Invalid franchise list');
+ pfState.branches=r.franchises.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ return pfState.branches;
+}
+function pfBranchName(id){return pfState.branches.find(x=>Number(x.id)===Number(id))?.name||'Branch #'+id}
+async function pfList(page=1){
+ setPage('Parent Follow-ups');pfState.page=page;
+ content.innerHTML=pfHead('Parent Follow-ups',false)+'<div id="pf-list"><div class="franchise-top"><label>Status <select class="franchise-filter" data-pf-filter="status">'+Object.entries(pfStatuses).map(([v,l])=>pfOption(v,l,pfState.status)).join('')+'</select></label><label>Franchise <select class="franchise-filter" data-pf-filter="branch">'+pfOption('','All franchises',pfState.branch)+pfState.branches.map(b=>pfOption(b.id,b.name,pfState.branch)).join('')+'</select></label><button class="outline" data-pf="refresh">Refresh</button><button class="primary" data-pf="create">Add inactive family</button></div><div id="pf-rows" role="status">Loading follow-ups…</div></div>';icons();
+ const host=content.querySelector('#pf-list'),current=session,rows=host.querySelector('#pf-rows');
+ host.querySelector('[data-pf-filter="status"]').onchange=e=>{pfState.status=e.target.value;pfList(1)};
+ host.querySelector('[data-pf-filter="branch"]').onchange=e=>{pfState.branch=e.target.value;pfList(1)};
+ const params={status:pfState.status,page,per_page:25};if(pfState.branch)params.franchise_id=pfState.branch;
+ try{
+  const [r]=await Promise.all([pfGet('no_parent_followups_get',params),pfBranches(host,current).catch(()=>[])]);
+  if(!pfLive(host,current))return;
+  const branchSelect=host.querySelector('[data-pf-filter="branch"]');branchSelect.innerHTML=pfOption('','All franchises',pfState.branch)+pfState.branches.map(b=>pfOption(b.id,b.name,pfState.branch)).join('');
+  const f=r.followups;if(!Array.isArray(f?.items))throw Error('Invalid follow-ups');
+  rows.innerHTML='<p class="sub" style="margin-bottom:10px">'+safe(f.itemsTotal??f.items.length)+' matching cases</p>'+pfTable(['Franchise','Family','Inactive since','Sessions','Status','Next contact',''],f.items.length?f.items.map(x=>{
+    const n=pfState.names.get(Number(x.parent_id));
+    return '<tr>'+[pfBranchName(x.franchise_id),n||'Parent #'+x.parent_id+' · Student #'+x.student_id,pfDate(x.inactivated_at),x.total_sessions_attended??'—',pfStatus(x.status),pfDate(x.followup_date)].map(v=>'<td>'+safe(v)+'</td>').join('')+'<td><button class="link" data-pf="detail" data-id="'+safe(x.id)+'">Open '+icon('chevron-right')+'</button></td></tr>'
+  }):['<tr><td colspan="7" class="empty-state">No follow-ups in this status.</td></tr>'])+'<div class="franchise-top" style="margin-top:12px"><button class="outline" data-pf="page" data-page-number="'+safe(f.prevPage??'')+'" '+(f.prevPage?'':'disabled')+'>Previous</button><span class="sub">Page '+safe(f.curPage??page)+' of '+safe(Math.max(1,f.pageTotal??1))+'</span><button class="outline" data-pf="page" data-page-number="'+safe(f.nextPage??'')+'" '+(f.nextPage?'':'disabled')+'>Next</button></div>';icons();
+ }catch(e){if(pfLive(host,current))rows.innerHTML='<div class="franchise-notice" role="alert">'+safe(pfError(e))+'</div><button class="outline" data-pf="refresh">Retry</button>'}
+}
+function pfAnswer(r){
+ const a=r.response||{},opts=pfArray(r.response_options_snapshot);
+ const label=v=>opts.find(o=>String(o.value)===String(v))?.label??v;
+ if(r.status==='skipped')return 'Not answered';
+ if(a.text!=null)return a.text;
+ if(Array.isArray(a.values))return a.values.map(label).join(', ');
+ if(Array.isArray(a.labels))return a.labels.join(', ');
+ if(a.label!=null)return a.label;
+ if(a.value!=null)return label(a.value);
+ return pfText(a);
+}
+function pfSnapshot(f){
+ const a=f.attendance_snapshot||{},u=f.usage_snapshot||{},fb=f.feedback_snapshot||{};
+ const feedback=pfArray(fb.responses);
+ return pfPanel('Attendance & NestHome usage',
+ pfPair('Attended sessions',f.total_sessions_attended??a.present)+pfPair('Last attendance',pfDate(f.last_attendance_date??a.last_attendance_date))+pfPair('NestHome sessions before leaving',u.sessions_started)+pfPair('Last recorded NestHome activity',pfDate(u.last_activity_at,true))+pfPair('Recorded active time',u.recorded_active_duration_ms==null?null:Math.round(u.recorded_active_duration_ms/60000)+' minutes')+pfPair('Previous feedback answers',fb.answered??feedback.length))+
+ pfPanel('Previous parent feedback',feedback.length?pfTable(['Question','Answer','Comments'],feedback.map(r=>pfRow([r.question_snapshot||r.question_code,pfAnswer(r),r.comments]))):'<p class="sub">No recorded answers in this snapshot.</p>');
+}
+async function pfDetail(id,notice=''){
+ setPage('Parent Follow-ups');content.innerHTML=pfHead('Follow-up case')+'<div id="pf-detail" role="region">Loading case…</div>';const host=content.querySelector('#pf-detail'),current=session;
+ try{
+  const r=await pfGet('no_parent_followup_detail',{followup_id:id});if(!pfLive(host,current))return;
+  const f=r.followup,p=r.parent||{},children=pfArray(r.children),surveys=pfArray(r.surveys);
+  if(Number(f?.id)!==Number(id))throw Error('Invalid case');
+  if(p.full_name)pfState.names.set(Number(f.parent_id),p.full_name);
+  const selected=surveys.find(x=>['created','sent','in_progress','completed'].includes(x.status))||surveys[0];
+  const closed=['closed','no_contact_required'].includes(f.status),eligible=!closed&&p.is_active===false&&f.status!=='survey_completed'&&!f.survey_declined;
+  const canSend=eligible&&(!selected||selected.status==='created'||selected.status==='revoked');
+  const survey=selected?pfPair('Status',pfSurveyStatus(selected))+pfPair('Language',pfLang[selected.language]||selected.language)+pfPair('Sent',pfDate(selected.sent_at,true))+pfPair('Invitation shown',pfDate(selected.prompted_at,true))+pfPair('Opened',pfDate(selected.opened_at,true))+pfPair('Completed',pfDate(selected.completed_at,true)):'<p class="sub">No survey has been sent.</p>';
+  host.innerHTML=(notice?'<div class="franchise-notice saved" role="status">'+safe(notice)+'</div>':'')+
+   '<div class="franchise-top"><div><h2 style="margin:0">'+safe(p.full_name||'Parent #'+f.parent_id)+'</h2><p class="sub">'+safe(r.franchise?.name||pfBranchName(f.franchise_id))+' · Case #'+safe(f.id)+'</p></div><span class="setup-state '+(closed?'complete':'partial')+'">'+safe(pfStatus(f.status))+'</span><button class="outline" data-pf="detail" data-id="'+safe(id)+'">Refresh</button></div>'+
+   pfPanel('Family details',pfPair('Email',p.email)+pfPair('Phone',p.phone)+pfPair('Inactivated',pfDate(f.inactivated_at,true))+pfPair('Reported reason',f.reported_reason)+pfPair('Reported comments',f.reported_comments)+pfPair('Confirmed reason',f.confirmed_reason)+pfPair('Children',children.map(c=>(c.preferred_name||'Student #'+c.id)+' · '+(c.is_active?'Active':'Inactive')).join('\n')))+
+   pfPanel('Exit survey',survey+(canSend?'<form class="franchise-form" id="pf-send" style="margin-top:12px"><div class="form-fields"><label class="field">Survey language<select name="language" '+(selected?.status==='created'?'disabled':'')+'>'+Object.entries(pfLang).map(([v,l])=>pfOption(v,l,selected?.language||'en')).join('')+'</select></label></div><div class="form-actions"><button class="primary" type="submit">Send through NestHome</button></div><p class="sub">Sends a notification and makes the survey available in NestHome.</p></form>':''))+
+   surveys.map(s=>{const group=pfArray(r.survey_responses).find(g=>Number(g.survey_id)===Number(s.id));const answers=pfArray(group?.responses);return pfPanel('Survey #'+s.id+' · '+pfSurveyStatus(s),answers.length?pfTable(['Question','Answer','Comments'],answers.map(a=>pfRow([a.question_snapshot||a.question_code,pfAnswer(a),a.comments]))):'<p class="sub">No answers yet.</p>')}).join('')+
+   pfSnapshot(f)+
+   pfPanel('Follow-up actions',pfPair('Assigned to',f.assigned_to?'Staff #'+f.assigned_to:'Unassigned')+pfPair('Next contact',pfDate(f.followup_date))+pfPair('Last contact',pfDate(f.contacted_at,true))+pfPair('Contact method',f.contact_method)+pfPair('Outcome',f.outcome)+
+   '<form id="pf-action" class="franchise-form"><div class="form-fields"><label class="field">Action<select name="action">'+(closed?[]:[['assign','Assign to me'],...(['pending','reviewing'].includes(f.status)?[['review','Mark under review']]:[]),['schedule_contact','Schedule contact'],['record_contact','Record contact'],['close','Close case'],['no_contact_required','No contact required']]).concat([['add_note','Add note']]).map(([v,l])=>pfOption(v,l,'add_note')).join('')+'</select></label><div id="pf-action-fields" class="field wide"></div><label class="field wide">Note<textarea name="note"></textarea></label></div><div class="form-actions"><button class="primary" type="submit">Save action</button></div></form>')+
+   pfPanel('Internal notes','<p style="white-space:pre-wrap">'+safe(f.internal_notes||'No notes recorded.')+'</p>')+'<div id="pf-message" class="franchise-notice" role="status" hidden></div>';
+  const msg=host.querySelector('#pf-message');
+  const run=async(form,fn)=>{const b=form.querySelector('button[type=submit]');if(b.disabled)return;b.disabled=true;msg.hidden=true;try{await fn()}catch(e){if(pfLive(host,current)){msg.hidden=false;msg.textContent=pfError(e);msg.scrollIntoView({block:'nearest'})}}finally{b.disabled=false}};
+  const send=host.querySelector('#pf-send');if(send)send.onsubmit=e=>{e.preventDefault();if(!window.confirm('Send this exit survey to '+(p.full_name||'this family')+' through NestHome?'))return;run(send,async()=>{
+    const created=await pfPost('no_exit_survey_create',{followup_id:Number(id),language:selected?.status==='created'?selected.language:send.elements.language.value});
+    if(created.status==='created')await pfPost('no_exit_survey_mark_sent',{survey_id:created.survey_id});
+    if(pfLive(host,current))pfDetail(id,'Exit survey available in NestHome.');
+  })};
+  const form=host.querySelector('#pf-action'),action=form.elements.action,fields=form.querySelector('#pf-action-fields');
+  const show=()=>{fields.innerHTML=action.value==='schedule_contact'?'<label class="field">Follow-up date<input type="date" name="followup_date" required></label>':action.value==='record_contact'?'<label class="field">Contact method<select name="contact_method" required><option value="phone">Phone</option><option value="messenger">Messenger</option><option value="email">Email</option><option value="in_person">In person</option><option value="other">Other</option></select></label><label class="field">Confirmed reason<input name="confirmed_reason"></label><label class="field">Outcome<textarea name="outcome"></textarea></label>':['close','no_contact_required'].includes(action.value)?'<label class="field">Outcome / reason for closure<textarea name="outcome" required></textarea></label>':'';form.elements.note.required=action.value==='add_note'};
+  action.onchange=show;show();
+  form.onsubmit=e=>{e.preventDefault();if(!form.reportValidity())return;run(form,async()=>{const data={followup_id:Number(id),action:action.value};for(const k of ['note','followup_date','contact_method','confirmed_reason','outcome']){const v=form.elements.namedItem(k)?.value?.trim();if(v)data[k]=v}if(action.value==='assign')data.assigned_to=Number(current.user.id);await pfPost('no_parent_followup_update',data);if(pfLive(host,current))pfDetail(id,'Follow-up saved.')})};
+  icons();
+ }catch(e){if(pfLive(host,current))host.innerHTML='<p role="alert">'+safe(pfError(e))+'</p><button class="outline" data-pf="detail" data-id="'+safe(id)+'">Retry</button>'}
+}
+async function pfCreate(){
+ setPage('Parent Follow-ups');content.innerHTML=pfHead('Add inactive family')+'<div id="pf-create" class="franchise-form"><p role="status">Loading franchises…</p></div>';const host=content.querySelector('#pf-create'),current=session;
+ try{
+  const branches=await pfBranches(host,current);if(!pfLive(host,current))return;
+  host.innerHTML='<form id="pf-create-form"><div class="form-fields"><label class="field">Franchise<select name="branch" required>'+pfOption('','Select franchise','')+branches.map(x=>pfOption(x.id,x.name,pfState.branch)).join('')+'</select></label><label class="field">Inactive family<select name="parent" required disabled><option value="">Select franchise first</option></select></label><label class="field">Child<select name="student" required disabled><option value="">Select family first</option></select></label><label class="field">Inactivation date and time (Philippines)<input type="datetime-local" name="inactivated_at" required step="1"></label><label class="field wide">Reported reason (optional)<input name="reported_reason"></label><label class="field wide">Reported comments (optional)<textarea name="reported_comments"></textarea></label></div><div class="form-actions"><button type="submit" class="primary">Preview case</button></div></form><div id="pf-preview" role="status"></div><p class="sub" style="margin-top:10px">Only already-inactive families can be added. This does not change enrollment or account status or send a survey.</p>';
+  const form=host.querySelector('form'),branch=form.elements.branch,parent=form.elements.parent,student=form.elements.student,at=form.elements.inactivated_at,preview=host.querySelector('#pf-preview');let list=[],ticket=0,previewRev=0;
+  const invalidate=()=>{previewRev++;preview.replaceChildren()};
+  const chooseParent=()=>{invalidate();const f=list.find(x=>String(x.p.id)===parent.value);student.innerHTML=pfOption('','Select child','')+(f?f.kids.map(c=>pfOption(c.id,(c.preferred_name||c.name||'Student')+' #'+c.id,'')).join(''):'');student.disabled=!f;if(f?.kids.length===1)student.value=String(f.kids[0].id);at.value='';const v=f?.p.inactivated_at;if(v&&Number(v)>0){const d=new Date(Number(v)+8*3600000);if(!Number.isNaN(+d))at.value=d.toISOString().slice(0,19)}};
+  const load=async()=>{const t=++ticket;invalidate();list=[];parent.disabled=student.disabled=true;parent.innerHTML=pfOption('','Loading inactive families…','');student.innerHTML=pfOption('','Select family first','');if(!branch.value){parent.innerHTML=pfOption('','Select franchise first','');return}
+   try{const r=await requestAPI('no_franchise_families?franchise_id='+encodeURIComponent(branch.value));if(t!==ticket||!pfLive(host,current))return;if(!Array.isArray(r.parents)||!Array.isArray(r.students)||Number(r.franchise?.id)!==Number(branch.value))throw Error('Invalid family list');
+    list=r.parents.filter(p=>p.is_active===false).map(p=>({p,kids:r.students.filter(c=>c.parent_id===p.id)})).filter(x=>x.kids.length&&x.kids.every(c=>c.is_active===false));list.forEach(x=>pfState.names.set(Number(x.p.id),x.p.full_name||'Parent #'+x.p.id));
+    parent.innerHTML=pfOption('',list.length?'Select inactive family':'No eligible inactive families','')+list.map(x=>pfOption(x.p.id,(x.p.full_name||'Parent')+' #'+x.p.id,'')).join('');parent.disabled=!list.length;
+   }catch(e){if(t===ticket&&pfLive(host,current)){parent.innerHTML=pfOption('','Unable to load families','');preview.textContent=pfError(e)}}
+  };
+  branch.onchange=load;parent.onchange=chooseParent;form.oninput=invalidate;if(branch.value)load();
+  form.onsubmit=async e=>{e.preventDefault();if(!form.reportValidity()||!parent.value||!student.value)return;invalidate();
+    const timestamp=Date.parse(at.value+'+08:00');if(!Number.isFinite(timestamp)||timestamp>Date.now()){preview.textContent='Enter a valid past inactivation date and time.';return}
+    const data={parent_id:Number(parent.value),student_id:Number(student.value),inactivated_at:timestamp,reported_reason:form.elements.reported_reason.value.trim(),reported_comments:form.elements.reported_comments.value.trim()};
+    const b=form.querySelector('button[type=submit]');b.disabled=true;const requestId=++previewRev;preview.textContent='Checking case…';
+    try{const r=await pfPost('no_parent_followup_create',{...data,apply:false});if(!pfLive(host,current)||requestId!==previewRev)return;
+      if(r.already_exists&&r.followup_id){pfDetail(r.followup_id);return}
+      const snap=r.snapshot||{};preview.innerHTML='<div class="franchise-notice">'+pfPair('Attended sessions',snap.attendance_snapshot?.present)+pfPair('Last attended',pfDate(snap.attendance_snapshot?.last_attendance_date))+pfPair('Prior feedback answers',snap.feedback_snapshot?.answered)+pfPair('NestHome sessions',snap.usage_snapshot?.sessions_started)+'<button type="button" class="primary" id="pf-confirm">Create follow-up case</button></div>';
+      const confirm=preview.querySelector('button');confirm.onclick=async()=>{if(confirm.disabled)return;confirm.disabled=true;try{const out=await pfPost('no_parent_followup_create',{...data,apply:true});if(pfLive(host,current)&&out.followup_id)pfDetail(out.followup_id,'Follow-up case created. No survey has been sent.')}catch(e){if(pfLive(host,current)){preview.textContent=pfError(e)}}};
+    }catch(e){if(pfLive(host,current)&&requestId===previewRev)preview.textContent=pfError(e)}finally{b.disabled=false}
+  };
+ }catch(e){if(pfLive(host,current))host.textContent=pfError(e)}
+}
+function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'list':pfList(pfState.page);break;case 'refresh':pfList(pfState.page);break;case 'page':if(Number(b.dataset.pageNumber)>0)pfList(Number(b.dataset.pageNumber));break;case 'detail':pfDetail(Number(b.dataset.id));break;case 'create':pfCreate();break}return true}
+
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
 function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
 nav.innerHTML=navButton('Dashboard','layout-dashboard')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g).map(m=>navButton(m.name,m.icon)).join('')).join('');
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
-function modulePage(name){if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
+function modulePage(name){if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
 function operation(op,m){if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
-root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
+root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(pfAction(b))return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
