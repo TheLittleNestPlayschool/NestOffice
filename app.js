@@ -3,7 +3,7 @@ const root=document.getElementById('nestoffice');
 const modules=[
 {group:'Operations',name:'Franchises',icon:'building-2',desc:'Branch details, setup and franchise accounts.',add:'Add Franchise',ops:['Add Franchise','Edit Franchise','Manage Owners','Configure Programs & Fees','Manage Branch Settings','Close or Reactivate Franchise']},
 {group:'Operations',name:'Enrollments',icon:'clipboard-list',desc:'Enrollments, renewals, transfers and withdrawals.',add:'Add Enrollment',ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Pause or Withdraw Enrollment']},
-{group:'Operations',name:'Students',icon:'graduation-cap',desc:'Student profiles, records and learning history.',add:'Add Student',ops:['Add Student','Edit Student','Manage Student Media','Correct Learning Records','Merge Duplicate Students']},
+{group:'Operations',name:'Students',icon:'graduation-cap',desc:'Student profiles, records and learning history.',add:'Add Student',ops:['Add Student','Edit Student','Withdraw Student','Manage Student Media','Correct Learning Records','Merge Duplicate Students']},
 {group:'Operations',name:'Parents & Families',icon:'users-round',desc:'Family records, relationships and NestHome accounts.',add:'Add Parent',ops:['Add Parent','Edit Parent','Link Family Members','Manage NestHome Accounts','Merge Duplicate Families']},
 {group:'Operations',name:'Parent Follow-ups',icon:'message-square-heart',desc:'Inactive families, exit surveys and follow-up.',ops:[]},
 {group:'Operations',name:'Teachers & Staff',icon:'contact-round',desc:'Staff profiles, branch assignments and accounts.',add:'Add Teacher',ops:['Add Teacher','Edit Teacher','Assign or Transfer Teacher','Manage NestGuide Accounts','Manage Staff Records']},
@@ -1042,6 +1042,72 @@ async function pfCreate(){
 }
 function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'list':pfList(pfState.page);break;case 'refresh':pfList(pfState.page);break;case 'page':if(Number(b.dataset.pageNumber)>0)pfList(Number(b.dataset.pageNumber));break;case 'detail':pfDetail(Number(b.dataset.id));break;case 'create':pfCreate();break}return true}
 
+
+/* Confirmed student withdrawals. The Xano task creates follow-up cases separately. */
+async function openStudentWithdrawal(){
+ setPage('Students');crumb.textContent='Withdraw Student';
+ content.innerHTML='<button class="back" data-page="Students">← Students</button><div class="heading"><div><h1>Withdraw Student</h1><p class="sub">Record a confirmed departure. Temporary absences should not be recorded here.</p></div></div><section class="franchise-form" id="withdraw-workspace"><p role="status">Loading franchises…</p></section>';
+ const host=content.querySelector('#withdraw-workspace'),current=session;icons();
+ try{
+  const branches=await pfBranches(host,current);if(!pfLive(host,current))return;
+  host.innerHTML='<form id="withdraw-form"><div class="form-fields"><label class="field">Franchise<select name="franchise_id" required>'+pfOption('','Select franchise','')+branches.map(b=>pfOption(b.id,b.name,'')).join('')+'</select></label><label class="field">Student<select name="student_id" required disabled><option value="">Select franchise first</option></select></label><label class="field wide">Reason for withdrawal<textarea name="withdrawal_reason" required maxlength="4000" placeholder="Record the reason reported by the family."></textarea></label></div><div id="withdraw-student-info" class="franchise-notice" hidden></div><div class="form-actions"><button class="primary" type="submit" disabled>Preview withdrawal</button></div></form><div id="withdraw-result" role="status" style="margin-top:14px"></div>';
+  const form=host.querySelector('form'),branch=form.elements.franchise_id,student=form.elements.student_id,reason=form.elements.withdrawal_reason,preview=form.querySelector('button[type=submit]'),info=host.querySelector('#withdraw-student-info'),result=host.querySelector('#withdraw-result');
+  let students=[],parents=[],generation=0,revision=0,committing=false;
+  const currentStudent=()=>students.find(x=>String(x.id)===student.value);
+  function refreshButton(){preview.disabled=committing||!currentStudent()||!reason.value.trim()}
+  function invalidate(){revision++;result.replaceChildren();refreshButton()}
+  function choose(){
+   invalidate();const child=currentStudent(),p=parents.find(x=>x.id===child?.parent_id);
+   info.hidden=!child;
+   if(child){info.replaceChildren();info.innerHTML=pfPair('Student',child.name||child.preferred_name||'Student #'+child.id)+pfPair('Parent',p?.full_name||'Parent #'+child.parent_id)+pfPair('Franchise',pfBranchName(child.franchise_id));}
+  }
+  async function load(){
+   const ticket=++generation;students=[];parents=[];student.disabled=true;student.innerHTML=pfOption('','Loading students…','');info.hidden=true;invalidate();
+   if(!branch.value){student.innerHTML=pfOption('','Select franchise first','');return}
+   try{
+    const r=await requestAPI('no_franchise_families?franchise_id='+encodeURIComponent(branch.value));
+    if(ticket!==generation||!pfLive(host,current))return;
+    if(Number(r?.franchise?.id)!==Number(branch.value)||!Array.isArray(r.students)||!Array.isArray(r.parents))throw Error('Invalid franchise records');
+    parents=r.parents;students=r.students.filter(x=>x.is_active===true&&Number(x.franchise_id)===Number(branch.value)&&Number.isInteger(x.id)).sort((a,b)=>String(a.name||a.preferred_name||a.id).localeCompare(String(b.name||b.preferred_name||b.id)));
+    student.innerHTML=pfOption('',students.length?'Select active student':'No active students','')+students.map(x=>pfOption(x.id,(x.name||x.preferred_name||'Student')+' #'+x.id,'')).join('');student.disabled=!students.length;refreshButton();
+   }catch(e){if(ticket===generation&&pfLive(host,current)){student.innerHTML=pfOption('','Unable to load students','');result.textContent=pfError(e)}}
+  }
+  branch.onchange=load;student.onchange=choose;reason.oninput=invalidate;
+  form.onsubmit=async e=>{
+   e.preventDefault();if(committing||!form.reportValidity())return;
+   const child=currentStudent();if(!child)return;
+   const data={student_id:child.id,withdrawal_reason:reason.value.trim()},ticket=++revision;
+   preview.disabled=true;result.textContent='Checking withdrawal…';
+   try{
+    const r=await pfPost('no_student_withdraw',{...data,apply:false});
+    if(ticket!==revision||!pfLive(host,current))return;
+    if(Number(r.student_id)!==child.id||r.apply!==false||typeof r.would_inactivate_parent!=='boolean'||!Number.isInteger(r.remaining_active_children))throw Error('Invalid withdrawal preview');
+    const parent=parents.find(x=>x.id===child.parent_id);
+    result.innerHTML='<div class="franchise-notice"><strong>Withdrawal preview</strong>'+pfPair('Student',child.name||child.preferred_name||'Student #'+child.id)+pfPair('Parent',parent?.full_name||'Parent #'+r.parent_id)+pfPair('Remaining active children',r.remaining_active_children)+pfPair('Reason',data.withdrawal_reason)+'<p style="margin:10px 0">'+(r.would_inactivate_parent?'The parent will be marked inactive and queued for head office follow-up.':'The parent will remain active because another child is still enrolled.')+' NestHome access will remain enabled. No survey will be sent automatically.</p><div class="form-actions"><button type="button" class="primary" id="withdraw-confirm">Confirm withdrawal</button><button type="button" class="outline" id="withdraw-cancel">Cancel</button></div></div>';
+    result.querySelector('#withdraw-cancel').onclick=invalidate;
+    const confirm=result.querySelector('#withdraw-confirm');
+    confirm.onclick=async()=>{
+     if(committing||ticket!==revision||!pfLive(host,current))return;
+     committing=true;
+     const controls=[branch,student,reason,preview,confirm,result.querySelector('#withdraw-cancel')];controls.forEach(x=>x.disabled=true);
+     confirm.textContent='Recording withdrawal…';
+     try{
+      const out=await pfPost('no_student_withdraw',{...data,apply:true});
+      if(!pfLive(host,current))return;
+      if(out.apply!==true||out.student_withdrawn!==true||Number(out.student_id)!==child.id)throw Error('Withdrawal not confirmed');
+      const draft=drafts.get(Number(out.franchise_id));if(draft){draft.families=null;draft.home=null}
+      host.innerHTML='<div class="franchise-notice saved" role="status"><strong>Withdrawal recorded.</strong><p>'+safe(child.name||child.preferred_name||'Student #'+child.id)+' is now inactive.</p><p>'+(out.followup_queued?'Parent follow-up queued. The scheduled task will create the case in Parent Follow-ups.':'The parent remains active. No family exit survey is queued.')+'</p></div><div class="form-actions"><button class="primary" data-op="Withdraw Student" data-module="Students">Record another withdrawal</button><button class="outline" data-page="Parent Follow-ups">Parent Follow-ups</button></div>';
+      icons();
+     }catch(err){
+      if(pfLive(host,current)){const errorMessage=pfError(err)+' Student list refreshed. Verify the current status before retrying.';committing=false;branch.disabled=false;reason.disabled=false;student.disabled=false;await load();if(pfLive(host,current))result.textContent=errorMessage}
+     }
+    };
+   }catch(err){if(ticket===revision&&pfLive(host,current))result.textContent=pfError(err)}
+   finally{if(ticket===revision&&pfLive(host,current))refreshButton()}
+  };
+ }catch(e){if(pfLive(host,current))host.innerHTML='<p role="alert">'+safe(pfError(e))+'</p><button class="outline" data-op="Withdraw Student" data-module="Students">Retry</button>'}
+}
+
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
 function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
 nav.innerHTML=navButton('Dashboard','layout-dashboard')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g).map(m=>navButton(m.name,m.icon)).join('')).join('');
@@ -1049,7 +1115,7 @@ function tile(m){return '<div class="tile"><div class="tilehead"><div class="til
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function modulePage(name){if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
-function operation(op,m){if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+function operation(op,m){if(op==='Withdraw Student'&&m==='Students'){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
 root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(pfAction(b))return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
