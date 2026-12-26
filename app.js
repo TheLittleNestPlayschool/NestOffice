@@ -1464,12 +1464,25 @@ const commTime=value=>{
 };
 function commAudience(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false).map(p=>String(p.participant_type||'').toLowerCase()).concat(String(row.created_by_type||'').toLowerCase()).filter(t=>['teacher','owner','parent'].includes(t)))];}
 function commNames(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false&&['teacher','owner','parent'].includes(p.participant_type)).map(p=>p.name||p.participant_name||p.full_name||'').filter(Boolean))].join(', ');}
+function commDetailHtml(row,mayReply){
+ const participants=Array.isArray(row.participants)?row.participants:[];
+ const audience=participants.some(p=>p.participant_type==='admin'&&p.is_active===true);
+ const access=mayReply?'Head Office can reply':audience?'Replies unavailable':'Read-only conversation';
+ return '<div class="comm-detail-heading">Conversation details</div>'+
+ '<div class="comm-detail-fields"><div><span class="sub">Franchise</span><strong>'+safe(row.franchise_name||'Not specified')+'</strong></div><div><span class="sub">Access</span><strong class="'+(mayReply?'comm-access-enabled':'')+'">'+safe(access)+'</strong></div></div>'+
+ '<div class="comm-detail-heading">Participants</div>'+
+ (participants.length?participants.map(p=>{
+ const role=commRoles[p.participant_type]||'Participant',name=p.name||p.participant_name||p.full_name||role;
+ const detail=[p.participant_type==='admin'?'Head Office · shared inbox':role,p.is_active===false?'Inactive':''].filter(Boolean).join(' · ');
+ return '<div class="comm-person"><span class="comm-person-icon">'+icon(p.participant_type==='owner'?'building-2':p.participant_type==='admin'?'headset':'user-round')+'</span><div><strong>'+safe(name)+'</strong><span class="sub">'+safe(detail)+'</span></div></div>';
+ }).join(''):'<p class="sub">No participants found.</p>');
+}
 function communicationsPage(){
  setPage('Communications');
  content.innerHTML='<div class="heading comm-page-heading"><h1>Communications</h1><button class="outline" id="comm-refresh">'+icon('refresh-cw')+' Refresh</button></div>'+
  '<section id="comm-workspace"><style>'+
- '#nestoffice .comm-page-heading{max-width:1080px;margin-inline:auto}#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);width:100%;max-width:1080px;margin-inline:auto;height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
- '#nestoffice .comm-sidebar,#nestoffice .comm-thread{display:flex;flex-direction:column;min-height:0;min-width:0}'+
+ '#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);width:100%;height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
+ '#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr) minmax(230px,300px)}#nestoffice .comm-sidebar,#nestoffice .comm-thread{display:flex;flex-direction:column;min-height:0;min-width:0}'+
  '#nestoffice .comm-sidebar{border-right:1px solid var(--line)}'+
  '#nestoffice .comm-controls{display:grid;gap:7px;padding:10px;border-bottom:1px solid var(--line)}'+
  '#nestoffice .comm-categories{display:flex;gap:2px;flex-wrap:wrap}'+
@@ -1483,25 +1496,36 @@ function communicationsPage(){
  '#nestoffice .comm-rowtop strong,#nestoffice .comm-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}'+
  '#nestoffice .comm-preview{display:block;font-size:12px;color:var(--sub);margin-top:4px}'+
  '#nestoffice .comm-unread{border-radius:20px;background:#246f52;color:#fff;padding:2px 7px;font-size:11px;flex:none}'+
- '#nestoffice .comm-head{padding:12px 16px;border-bottom:1px solid var(--line);min-height:57px}'+
+ '#nestoffice .comm-head{padding:12px max(16px,calc((100% - 740px)/2));border-bottom:1px solid var(--line);min-height:57px}'+
  '#nestoffice .comm-head strong{display:block;font-size:15px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-empty{padding:20px;color:var(--sub);text-align:center}'+
- '#nestoffice .comm-messages{padding:14px 18px;background:var(--bg);display:flex;flex-direction:column;gap:10px}'+
+ '#nestoffice .comm-messages{padding:14px max(18px,calc((100% - 740px)/2));background:var(--bg);display:flex;flex-direction:column;gap:9px}'+
  '#nestoffice .comm-msg{max-width:min(82%,48ch);align-self:flex-start;min-width:0;font-size:14px}'+
  '#nestoffice .comm-msg.admin{align-self:flex-end}'+
  '#nestoffice .comm-bubble{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}'+
  '#nestoffice .comm-msg.admin .comm-bubble{background:var(--soft)}'+
  '#nestoffice .comm-meta{font-size:11px;color:var(--sub);margin:0 2px 4px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-msg.admin .comm-meta{text-align:right}'+
- '#nestoffice .comm-compose{display:grid;gap:6px;border-top:1px solid var(--line);padding:9px 12px}'+
+ '#nestoffice .comm-compose{display:grid;gap:6px;border-top:1px solid var(--line);padding:9px max(12px,calc((100% - 740px)/2))}'+
  '#nestoffice .comm-compose textarea{min-height:58px;max-height:150px;resize:vertical}'+
  '#nestoffice .comm-compose-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}'+
  '#nestoffice #comm-mobile-back{display:none}'+
- '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
+ '#nestoffice .comm-details{display:none;min-width:0;min-height:0;overflow:auto;border-left:1px solid var(--line);padding:16px;background:var(--surface)}'+
+ '#nestoffice #comm-workspace.comm-open .comm-details{display:block}'+
+ '#nestoffice .comm-detail-heading{font-size:14px;font-weight:700;margin:0 0 12px}'+
+ '#nestoffice .comm-detail-fields{display:grid;gap:12px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}'+
+ '#nestoffice .comm-detail-fields .sub,#nestoffice .comm-person .sub{display:block;font-size:12px}'+
+ '#nestoffice .comm-detail-fields strong,#nestoffice .comm-person strong{display:block;overflow-wrap:anywhere;font-size:13px;font-weight:650}'+
+ '#nestoffice .comm-access-enabled{color:var(--accent)}'+
+ '#nestoffice .comm-person{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid var(--line)}'+
+ '#nestoffice .comm-person>div{flex:1;min-width:0}'+
+ '#nestoffice .comm-person-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--soft);color:var(--accent);flex:none}'+
+ '@media(max-width:1280px){#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}#nestoffice #comm-workspace.comm-open .comm-details{display:none}}'+
+ '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace,#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
  '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
- '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section></section>';
+ '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section><section class="comm-details" id="comm-details" aria-label="Conversation details"></section></section>';
  const host=content.querySelector('#comm-workspace'),owner=session,find=id=>host.querySelector('#comm-'+id);
- const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button');
+ const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button'),details=find('details');
  const live=()=>pfLive(host,owner);
  let role='all',items=[],selected=null,canReply=false,loading=true,sending=false,listTicket=0,threadTicket=0,ready=false;
  function showComposer(show){compose.hidden=!show;compose.style.display=show?'grid':'none';send.disabled=!show||sending;}
@@ -1515,7 +1539,7 @@ function communicationsPage(){
   }).join('')||(ready?'<p class="comm-empty">No matching conversations.</p>':'');
  }
  function clearThread(){
-  ++threadTicket;selected=null;canReply=false;host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
+  ++threadTicket;selected=null;canReply=false;host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';details.replaceChildren();draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
  }
  async function refresh(){
   const ticket=++listTicket;loading=true;if(!ready)count.textContent='Loading conversations…';
@@ -1536,20 +1560,20 @@ function communicationsPage(){
   const row=items.find(x=>Number(x.id)===id);if(!row)return;
   if(!preserveDraft&&id!==selected)draft.value='';
   selected=id;canReply=false;showComposer(false);sendStatus.textContent='';host.classList.add('comm-open');renderList();
-  title.textContent=row.subject||row.title||commNames(row)||'Conversation';subtitle.textContent=[row.franchise_name,commNames(row)].filter(Boolean).join(' · ');messages.innerHTML='<p class="comm-empty">Loading messages…</p>';
+  title.textContent=row.subject||row.title||commNames(row)||'Conversation';subtitle.textContent=[...new Set([row.franchise_name,commNames(row)].filter(Boolean))].join(' · ');details.innerHTML='<p class="sub">Loading conversation details…</p>';messages.innerHTML='<p class="comm-empty">Loading messages…</p>';
   const ticket=++threadTicket;
   try{
    const r=await requestAPI('no_comm_thread?conversation_id='+id);
    if(!live()||ticket!==threadTicket||selected!==id)return;
    if(!Array.isArray(r?.messages)||Number(r.conversation_id)!==id)throw Error('Invalid thread');
    const thread={...row,participants:r.participants||row.participants};
-   subtitle.textContent=[row.franchise_name,commNames(thread)].filter(Boolean).join(' · ');
+   subtitle.textContent=[...new Set([row.franchise_name,commNames(thread)].filter(Boolean))].join(' · ');
    const records=r.messages.filter(m=>!m.deleted_at).slice().sort((a,b)=>(Number(a.created_at)||0)-(Number(b.created_at)||0)||Number(a.id)-Number(b.id));
    messages.innerHTML=records.map(m=>'<article class="comm-msg'+(m.sender_type==='admin'?' admin':'')+'"><div class="comm-meta">'+safe([m.sender_name||commRoles[m.sender_type]||'Sender',commTime(m.created_at)].filter(Boolean).join(' · '))+'</div><div class="comm-bubble">'+safe(m.message_text||'['+(m.message_type||'Message')+']')+'</div></article>').join('')||'<p class="comm-empty">No messages yet.</p>';
    messages.scrollTop=messages.scrollHeight;
-   canReply=r.can_reply===true;showComposer(canReply);
+   canReply=r.can_reply===true;showComposer(canReply);details.innerHTML=commDetailHtml(thread,canReply);icons();
    if(!canReply)subtitle.textContent+=(subtitle.textContent?' · ':'')+'Read only';
-  }catch(e){if(live()&&ticket===threadTicket){messages.innerHTML='<p class="comm-empty">Unable to load this conversation. Select it again to retry.</p>';}}
+  }catch(e){if(live()&&ticket===threadTicket){messages.innerHTML='<p class="comm-empty">Unable to load this conversation. Select it again to retry.</p>';details.innerHTML='<p class="sub">Conversation details unavailable.</p>';}}
  }
  host.querySelector('.comm-categories').onclick=e=>{const b=e.target.closest('[data-comm-role]');if(!b)return;role=b.dataset.commRole;host.querySelectorAll('[data-comm-role]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderList();};
  search.oninput=renderList;branch.onchange=renderList;
