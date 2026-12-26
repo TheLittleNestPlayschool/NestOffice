@@ -948,7 +948,7 @@ function franchiseDashboard(record=null,notice='') {
       '<div><div class="metric-label">Setup completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Setup completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    branchGroups.map(([title,keys])=>'<h2 style="font-size:15px;margin:16px 0 8px">'+title+'</h2><div class="setup-grid">'+keys.map(key=>[...cards,...branchTools].find(c=>c.key===key)).map(c=>'<button type="button" class="setup-card" data-action="'+(branchTools.includes(c)?'branch-tool':'franchise-card')+'"  data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?'NestGuide · '+accountsLabel(franchiseDraft)+'<br>'+homeLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+(branchTools.includes(c)?'<span class="sub">'+(c.pending?'Not connected':c.key==='calendar'?'Draft notes':'Open')+'</span>':stateChip(sectionStatus(c)))+icon('chevron-right')+'</div></button>').join('')+'</div>').join('')+
+    branchGroups.map(([title,keys])=>'<h2 class="setup-group-title">'+title+'</h2><div class="setup-grid">'+keys.map(key=>[...cards,...branchTools].find(c=>c.key===key)).map(c=>'<button type="button" class="setup-card" data-action="'+(branchTools.includes(c)?'branch-tool':'franchise-card')+'"  data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?'NestGuide · '+accountsLabel(franchiseDraft)+'<br>'+homeLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+(branchTools.includes(c)?'<span class="sub">'+(c.pending?'Not connected':c.key==='calendar'?'Draft notes':'Open')+'</span>':stateChip(sectionStatus(c)))+icon('chevron-right')+'</div></button>').join('')+'</div>').join('')+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -1332,7 +1332,7 @@ function enrollmentMenu(){
  setPage('Franchises','Enrollments',franchiseDraft.id);crumb.textContent='Enrollments';
  content.innerHTML=branchBack()+'<div class="heading"><h1>Enrollments · '+safe(franchiseDraft.record.name)+'</h1></div>'+
  '<div class="setup-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));max-width:1140px">'+m.ops.map((op,i)=>
- '<button type="button" class="setup-card" style="min-height:0;padding:14px" data-module="Enrollments" data-op="'+safe(op)+'"><span class="tilehead"><span class="tileicon">'+icon(symbols[i])+'</span><span class="tiletitle">'+safe(op)+'</span><span style="margin-left:auto;color:var(--accent)">'+icon('chevron-right')+'</span></span></button>').join('')+'</div>';
+ '<button type="button" class="setup-card" style="min-height:0" data-module="Enrollments" data-op="'+safe(op)+'"><span class="tilehead"><span class="tileicon">'+icon(symbols[i])+'</span><span class="tiletitle">'+safe(op)+'</span><span style="margin-left:auto;color:var(--accent)">'+icon('chevron-right')+'</span></span></button>').join('')+'</div>';
  icons();
 }
 async function recordSearch(){
@@ -1594,7 +1594,7 @@ async function enrollmentStart(){
   const choice=(key,label,options,blank='Select…')=>'<label class="field">'+label+'<select name="'+key+'" required>'+pfOption('',blank)+options.map(v=>pfOption(v,v)).join('')+'</select></label>';
   const check=(key,label)=>'<label class="check-field"><input type="checkbox" name="'+key+'"> '+label+'</label>';
   const grid=html=>'<div class="entry-fields">'+html+'</div>';
-  const sec=(n,title,html)=>'<section><h2><span>0'+n+'</span>'+title+'</h2>'+html+'</section>';
+  const sec=(n,title,html)=>'<section class="entry-section entry-section-'+n+'"><h2>'+title+'</h2>'+html+'</section>';
   const person=(key,title)=>grid(field(key+'_name',title,'text',true,true)+field(key+'_relationship','Relationship')+field(key+'_phone','Phone','tel'));
   const optional=(key,title,body)=>'<div>'+check(key,title)+'<div data-optional="'+key+'" hidden>'+body+'</div></div>';
   const health=[['allergies','Known allergies or dietary restrictions?'],['medical','Medical conditions or medication needs?'],['care','Special care or accommodations?']];
@@ -1604,12 +1604,12 @@ async function enrollmentStart(){
   const emergency=sec(3,'Emergency contacts','<p class="sub">Use a contact other than the parents.</p>'+person('emergency_1','Full name')+optional('extra_contact','Add second emergency contact',person('emergency_2','Full name')));
   const people=[['parent','Primary guardian'],['second_parent','Second guardian'],['emergency_1','Emergency contact 1'],['emergency_2','Emergency contact 2']];
   const pickups=sec(4,'Authorized pickups','<p class="sub">Select only those authorized on the signed form.</p>'+people.map(([k])=>'<label class="check-field"><input type="checkbox" name="pickup_'+k+'"><span data-person="'+k+'"></span></label>').join('')+'<div class="entry-stack" id="pickup-list"></div><button type="button" class="outline" data-add-pickup>Add another person</button>');
-  const safety=sec(5,'Health &amp; safety','<div class="entry-stack">'+health.map(([key,q])=>choice(key,q,['No','Yes'])+'<label class="field" hidden>Details and care instructions<textarea name="'+key+'_details" required disabled></textarea></label>').join('')+'</div>');
+  const safety=sec(5,'Health &amp; safety','<div class="entry-health-grid">'+health.map(([key,q])=>'<div class="entry-health-item">'+choice(key,q,['No','Yes'])+'<label class="field" hidden>Details and care instructions<textarea name="'+key+'_details" required disabled></textarea></label></div>').join('')+'</div>');
   const program=sec(6,'Program &amp; schedule','<div class="entry-stack">'+grid('<label class="field">Program<select name="program" required><option value="">Loading…</option></select></label>'+field('start_date','First attendance','date'))+'<div id="slot-list" class="entry-stack"></div><div id="slot-selected" role="status"></div></div>');
   const billing=sec(7,'Tuition &amp; billing',grid(field('enrolled_date','Enrollment date','date',true,false,today)+field('tuition','Tuition (₱)','number',true,false,'','min="0" step="0.01"')+field('billing_cycle_start','Billing cycle starts','date')+field('next_bill_date','Next billing date','date')));
   const signed=sec(8,'Signed paper form',check('signed','Signed enrollment form is on file at the franchise')+field('signed_date','Date signed','date',true,false,'','max="'+today+'"'));
-  const pair=(l,r)=>'<div class="entry-pair">'+l+r+'</div>';
-  host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Unsaved until confirmed.</p></div>'+button('back','← Start over')+'</div>'+pair(parent,child)+'<div class="entry-row"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div>'+pair(emergency,pickups)+safety+program+pair(billing,signed)+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review the details before saving.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
+  const pair=(l,r,cls='')=>'<div class="entry-pair '+cls+'">'+l+r+'</div>';
+  host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Unsaved until confirmed.</p></div>'+button('back','← Start over')+'</div>'+'<div class="entry-top-grid"><div class="entry-family">'+pair(parent,child)+'<div class="entry-row entry-family-check"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div></div>'+pair(emergency,pickups,'entry-contact-stack')+'</div>'+safety+'<div class="entry-bottom-grid">'+program+pair(billing,signed,'entry-billing-stack')+'</div>'+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review the details before saving.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
   const form=host.querySelector('form'),find=q=>form.querySelector(q),el=k=>form.elements.namedItem(k);
   const result=find('#entry-result'),existing=find('#existing'),ready=find('#ready-note');
   const values=()=>Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,String(v).trim()]));
@@ -1769,7 +1769,9 @@ async function enrollmentStart(){
      if(d){void loadFamilies(d);void loadHomeAccounts(d);}
      if(!live()||!save.isConnected)return;
      usage.done('Enrollment draft');
-     host.innerHTML='<div class="franchise-form"><h2>Enrollment saved</h2><p>'+safe(v.child_name)+' · Student #'+Number(r.student_id)+' · Parent #'+Number(r.parent_id)+'</p><p>'+safe(branch.name)+' · '+safe(selected.label)+'</p>'+(a?'<p>Linked to Journey #'+Number(a.journey_id)+'.</p>':'')+'<button class="primary" type="button" data-en="another">New enrollment</button></div>';
+     crumb.textContent='Enrollment saved';
+     content.querySelector('h1').textContent='Enrollment saved · '+branch.name;
+     host.innerHTML='<div class="franchise-form enrollment-saved" role="status"><div><strong>'+safe(v.child_name)+'</strong><p class="sub">Student #'+Number(r.student_id)+' · Parent #'+Number(r.parent_id)+'</p><p>'+safe(selected.label)+' · ₱'+Number(v.tuition).toLocaleString('en-PH')+'</p>'+(a?'<p class="sub">Linked to Journey #'+Number(a.journey_id)+'.</p>':'')+'</div><button class="primary" type="button" data-page="Enrollments">← Back to enrollments</button></div>';
     }catch(error){
      if(!live()||!save.isConnected)return;
      saving=false;
@@ -1788,7 +1790,6 @@ async function enrollmentStart(){
  host.onclick=async e=>{
   const b=e.target.closest('[data-en]');if(!b||!live())return;
   const k=b.dataset.en;
-  if(k==='another'){list();return;}
   if(k==='back'){if(await officeConfirm('Discard this draft and return to appointments?',{title:'Discard enrollment draft',confirmLabel:'Discard draft'})&&live()&&b.isConnected)list();}
   else if(k==='refresh')refresh();
   else if(k==='new')begin(null);
