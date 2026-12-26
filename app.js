@@ -1600,7 +1600,7 @@ function communicationsPage(){
  '#nestoffice .comm-msg.admin .comm-meta{text-align:right}'+
  '#nestoffice .comm-compose{display:grid;gap:6px;border-top:1px solid var(--line);padding:9px max(12px,calc((100% - 740px)/2))}'+
  '#nestoffice .comm-compose textarea{min-height:58px;max-height:150px;resize:vertical}'+
- '#nestoffice .comm-compose-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}'+
+ '#nestoffice .comm-compose-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}#nestoffice .comm-compose-buttons{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;flex-wrap:wrap}'+
  '#nestoffice #comm-mobile-back{display:none}'+
  '#nestoffice .comm-details{display:none;min-width:0;min-height:0;overflow:auto;border-left:1px solid var(--line);padding:16px;background:var(--surface)}'+
  '#nestoffice #comm-workspace.comm-open .comm-details{display:block}'+
@@ -1620,18 +1620,20 @@ function communicationsPage(){
  '@media(max-width:1280px){#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}#nestoffice #comm-workspace.comm-open .comm-details{display:none}}'+
  '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace,#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
  '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><button type="button" id="comm-attention-filter" class="comm-attention-filter" aria-pressed="false" disabled><span>Needs reply</span><span id="comm-attention-total">…</span></button><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
- '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p><p class="comm-attention-hint" id="comm-attention-hint" role="status" hidden></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section><section class="comm-details" id="comm-details" aria-label="Conversation details"></section></section>';
+ '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p><p class="comm-attention-hint" id="comm-attention-hint" role="status" hidden></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><div class="comm-compose-buttons"><button class="outline" id="comm-handle" type="button" hidden style="display:none">'+icon('check-circle-2')+' Mark handled</button><button class="primary" type="submit">'+icon('send')+' Send</button></div></div></form></section><section class="comm-details" id="comm-details" aria-label="Conversation details"></section></section>';
  const host=content.querySelector('#comm-workspace'),owner=session,find=id=>host.querySelector('#comm-'+id);
- const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button'),details=find('details');
+ const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button[type="submit"]'),handle=find('handle'),details=find('details');
  const live=()=>pfLive(host,owner);
  const attentionFilter=find('attention-filter'),attentionTotal=find('attention-total'),attentionHint=find('attention-hint');
- let role='all',needsOnly=false,items=[],selected=null,canReply=false,loading=true,sending=false,listTicket=0,threadTicket=0,ready=false,loadedMessageIds=new Set();
+ let role='all',needsOnly=false,items=[],selected=null,canReply=false,loading=true,sending=false,handling=false,listTicket=0,threadTicket=0,ready=false,loadedMessageIds=new Set(),latestLoadedHumanId=null;
  function renderAttentionHint(){
   const pending=commAttention?.get(selected);
   attentionHint.hidden=!pending;
   attentionHint.textContent=pending?(loadedMessageIds.has(pending.message_id)?'Needs reply':'New message waiting · Refresh to view'):'';
+  const available=canReply&&!!pending&&latestLoadedHumanId===pending.message_id;
+  handle.hidden=!available;handle.style.display=available?'inline-flex':'none';handle.disabled=!available||sending||handling;
  }
- function showComposer(show){compose.hidden=!show;compose.style.display=show?'grid':'none';send.disabled=!show||sending;}
+ function showComposer(show){compose.hidden=!show;compose.style.display=show?'grid':'none';send.disabled=!show||sending||handling;renderAttentionHint();}
  function renderList(){
   const q=search.value.trim().toLowerCase(),pending=c=>commAttention?.get(Number(c.id));
   attentionFilter.disabled=commAttention===null;
@@ -1649,7 +1651,7 @@ function communicationsPage(){
   }).join('')||(ready?'<p class="comm-empty">'+(needsOnly&&commAttention!==null?'No matching conversations need a reply.':'No matching conversations.')+'</p>':'');
  }
  function clearThread(){
-  ++threadTicket;selected=null;canReply=false;loadedMessageIds.clear();host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';details.replaceChildren();draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
+  ++threadTicket;selected=null;canReply=false;loadedMessageIds.clear();latestLoadedHumanId=null;host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';details.replaceChildren();draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
  }
  async function refresh(){
   const ticket=++listTicket;loading=true;if(!ready)count.textContent='Loading conversations…';
@@ -1666,9 +1668,9 @@ function communicationsPage(){
   }catch(e){if(live()&&ticket===listTicket){loading=false;ready=false;items=[];clearThread();count.textContent='Inbox unavailable';list.innerHTML='<p class="comm-empty">'+safe(e.status===404?'Messaging connection not yet configured.':'Unable to load conversations. Refresh to try again.')+'</p>';}}
  }
  async function openThread(id,preserveDraft=false){
-  if(sending)return;
+  if(sending||handling)return;
   const row=items.find(x=>Number(x.id)===id);if(!row)return;
-  if(id!==selected){loadedMessageIds.clear();if(!preserveDraft)draft.value='';}
+  if(id!==selected){loadedMessageIds.clear();latestLoadedHumanId=null;if(!preserveDraft)draft.value='';}
   selected=id;canReply=false;showComposer(false);sendStatus.textContent='';host.classList.add('comm-open');renderList();
   title.textContent=row.subject||row.title||commNames(row)||'Conversation';subtitle.textContent=[...new Set([row.franchise_name,commNames(row)].filter(Boolean))].join(' · ');details.innerHTML='<p class="sub">Loading conversation details…</p>';messages.innerHTML='<p class="comm-empty">Loading messages…</p>';
   const ticket=++threadTicket;
@@ -1679,7 +1681,7 @@ function communicationsPage(){
    const thread={...row,participants:r.participants||row.participants,owner_viewers:r.owner_viewers};
    subtitle.textContent=[...new Set([row.franchise_name,commNames(thread)].filter(Boolean))].join(' · ');
    const records=r.messages.filter(m=>!m.deleted_at).slice().sort((a,b)=>(Number(a.created_at)||0)-(Number(b.created_at)||0)||Number(a.id)-Number(b.id));
-   loadedMessageIds=new Set(records.map(m=>Number(m.id)));renderAttentionHint();
+   loadedMessageIds=new Set(records.map(m=>Number(m.id)));latestLoadedHumanId=Number(records.filter(m=>!m.is_system_message&&['admin','owner','teacher','parent'].includes(m.sender_type)).at(-1)?.id)||null;renderAttentionHint();
    messages.innerHTML=records.map(m=>'<article class="comm-msg'+(m.sender_type==='admin'?' admin':'')+'"><div class="comm-meta">'+safe([m.sender_name||commRoles[m.sender_type]||'Sender',commTime(m.created_at)].filter(Boolean).join(' · '))+'</div><div class="comm-bubble">'+safe(m.message_text||'['+(m.message_type||'Message')+']')+'</div></article>').join('')||'<p class="comm-empty">No messages yet.</p>';
    messages.scrollTop=messages.scrollHeight;
    canReply=r.can_reply===true;showComposer(canReply);details.innerHTML=commDetailHtml(thread,canReply);icons();
@@ -1691,16 +1693,42 @@ function communicationsPage(){
  commAttentionChanged=previous=>{
   if(!live())return;
   renderList();
-  if(ready&&!loading&&!sending&&commAttention!==null&&commAttentionKey(previous)!==commAttentionKey(commAttention))void refresh();
+  if(ready&&!loading&&!sending&&!handling&&commAttention!==null&&commAttentionKey(previous)!==commAttentionKey(commAttention))void refresh();
  };
  search.oninput=renderList;branch.onchange=renderList;
- list.onclick=e=>{const b=e.target.closest('[data-comm-id]');if(b&&!sending)void openThread(Number(b.dataset.commId),Number(b.dataset.commId)===selected);};
+ list.onclick=e=>{const b=e.target.closest('[data-comm-id]');if(b&&!sending&&!handling)void openThread(Number(b.dataset.commId),Number(b.dataset.commId)===selected);};
  find('mobile-back').onclick=()=>{host.classList.remove('comm-open');};
- content.querySelector('#comm-refresh').onclick=async()=>{if(sending)return;await Promise.all([refresh(),refreshCommAttention(true)]);if(live()&&selected)void openThread(selected,true);};
+ content.querySelector('#comm-refresh').onclick=async()=>{if(sending||handling)return;await Promise.all([refresh(),refreshCommAttention(true)]);if(live()&&selected)void openThread(selected,true);};
+ handle.onclick=async()=>{
+  const id=selected,pending=commAttention?.get(id);
+  if(!id||!pending||latestLoadedHumanId!==pending.message_id||!canReply||sending||handling||!live())return;
+  handling=true;handle.disabled=true;send.disabled=true;
+  const messageId=pending.message_id;
+  try{
+   const confirmed=await officeConfirm('Clear the reply alert for this conversation without sending a message? All Head Office users will see it as handled.',{title:'Mark handled',confirmLabel:'Mark handled'});
+   if(!confirmed||!live()||selected!==id)return;
+   if(!canReply||commAttention?.get(id)?.message_id!==messageId||latestLoadedHumanId!==messageId){sendStatus.textContent='The conversation changed. Refresh before marking it handled.';return;}
+   sendStatus.textContent='Marking handled…';
+   const result=await requestAPI('no_comm_mark_handled',{method:'POST',data:{conversation_id:id,message_id:messageId}});
+   if(result?.success!==true||Number(result.conversation_id)!==id||Number(result.message_id)!==messageId)throw Error('Unconfirmed handle');
+   if(owner===session){usage.done('Mark conversation handled');await refreshCommAttention(true);}
+   if(!live()||selected!==id)return;
+   const waiting=commAttention?.get(id);
+   sendStatus.textContent=commAttention===null?'Marked handled. Reply count unavailable.':waiting&&waiting.message_id!==messageId?'Marked handled. A newer message needs a reply.':waiting?'Marked handled. Refresh to verify the reply count.':'Marked handled.';
+  }catch(e){
+   if(owner===session)await refreshCommAttention(true);
+   if(live()&&selected===id){
+    const waiting=commAttention?.get(id);
+    sendStatus.textContent=commAttention!==null&&!waiting?'This conversation no longer needs a reply.':waiting&&waiting.message_id!==messageId?'A newer message needs a reply. Refresh to view it.':'Unable to confirm. Refresh the conversation before trying again.';
+   }
+  }finally{
+   if(live()){handling=false;send.disabled=!canReply||sending;renderAttentionHint();}
+  }
+ };
  compose.onsubmit=async e=>{
   e.preventDefault();const text=draft.value.trim(),id=selected;
-  if(!text||!canReply||!id||sending||!live())return;
-  sending=true;send.disabled=true;draft.disabled=true;sendStatus.textContent='Sending…';
+  if(!text||!canReply||!id||sending||handling||!live())return;
+  sending=true;send.disabled=true;draft.disabled=true;renderAttentionHint();sendStatus.textContent='Sending…';
   try{
    const r=await requestAPI('no_comm_send',{method:'POST',data:{conversation_id:id,message_text:text,reply_to_message_id:0}});
    if(r?.success!==true||Number(r.conversation_id)!==id)throw Error('Unconfirmed send');
@@ -1708,7 +1736,7 @@ function communicationsPage(){
    if(!live())return;
    draft.value='';sending=false;draft.disabled=false;await refresh();if(live()&&selected===id)void openThread(id,true);
   }catch(e){if(live()){sendStatus.textContent='Send not confirmed. Refresh the conversation before trying again.';canReply=false;send.disabled=true;}}
-  finally{if(live()){sending=false;draft.disabled=false;send.disabled=!canReply;}}
+  finally{if(live()){sending=false;draft.disabled=false;send.disabled=!canReply||handling;renderAttentionHint();}}
  };
  icons();renderList();void refresh();void refreshCommAttention();
 }
