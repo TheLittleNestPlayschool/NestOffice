@@ -483,26 +483,75 @@ function staffLabel(d){
  if(d.staffError)return 'Roster unavailable · Open to retry';
  if(!d.staff)return 'Loading roster…';
  const a=staffSummary(d.staff);
- return a.active+' active · '+a.inactive+' inactive'+(a.conflicts.length?' · '+a.conflicts.length+' dates to review':'');
+ return a.active+' active · '+a.inactive+' inactive'+(a.conflicts.length?' · '+a.conflicts.length+' employment status to review':'');
 }
 function rosterHTML(d){
  const refresh='<button class="outline" data-action="staff-refresh">Refresh roster</button>';
- if(d.staffError)return '<p role="alert">Could not load this franchise’s teachers.</p>'+refresh;
- if(!d.staff)return '<p role="status">Loading roster…</p>';
+ const notice=d.staffNotice?'<p class="franchise-notice" role="status">'+safe(d.staffNotice)+'</p>':'';
+ if(d.staffError)return notice+'<p role="alert">Could not load this franchise’s teachers.</p>'+refresh;
+ if(!d.staff)return notice+'<p role="status">Loading roster…</p>';
  const a=staffSummary(d.staff);
  const summary='<div class="franchise-top"><strong>'+safe(d.record.name)+' · '+staffLabel(d)+'</strong>'+refresh+'</div>';
- if(!d.staff.length)return summary+'<p>No teacher records for this branch.</p>';
+ if(!d.staff.length)return summary+notice+'<p>No teacher records for this branch.</p>';
  const value=v=>safe(v==null||v===''?'—':v);
- const money=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
  const rows=d.staff.slice().sort((x,y)=>Number(y.is_active)-Number(x.is_active)||String(x.last_name).localeCompare(String(y.last_name)));
- return summary+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Teacher</th><th>Status</th><th>Contact</th><th>Start date</th><th>Daily pay</th><th>Experience</th><th>Last day</th></tr></thead><tbody>'+
+ return summary+notice+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Teacher</th><th>Status</th><th>Contact</th><th>Start date</th><th>NestGuide account</th><th>Action</th></tr></thead><tbody>'+
  rows.map(t=>{
+ const name=[t.first_name,t.last_name].filter(Boolean).join(' '),issue=a.conflicts.includes(t),id=Number(t.id);
+ return '<tr data-record="teacher-'+id+'"><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+(issue?'<br><span class="setup-state issue">Review employment status</span>':'')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+safe(t.accountLabel)+'</td><td><button class="outline" data-action="staff-edit" data-id="'+id+'">'+icon('pencil')+' Edit</button></td></tr>';
+ }).join('')+'</tbody></table></div>';
+}
+function staffEdit(d,id){
+ const host=content.querySelector('#staff-roster'),owner=session,t=d?.staff?.find(x=>Number(x.id)===id);
+ if(!host||!t||d!==franchiseDraft||!ensureSession()||host.querySelector('dialog')||!Number.isSafeInteger(id)||id<=0)return;
+ const addressFields=['address','brgy','city'];
+ const addressAvailable=addressFields.every(key=>Object.prototype.hasOwnProperty.call(t,key));
+ const coreFields=['first_name','last_name','phone','email','start_date'];
+ if(!coreFields.every(key=>Object.prototype.hasOwnProperty.call(t,key))){
+  d.staffNotice='This teacher record is incomplete. Refresh the roster before editing.';openFranchiseCard('teachers');return;
+ }
  const name=[t.first_name,t.last_name].filter(Boolean).join(' ');
- const issue=a.conflicts.includes(t);
- const account=safe(t.accountLabel);
- return '<tr data-record="teacher-'+t.id+'"><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
- '<tr><td colspan="7" style="padding-top:0;border-top:0"><details><summary style="cursor:pointer">Employment details · '+account+'</summary><div class="franchise-notice">Admin type ID · '+value(t.admin_type_id)+'<br>Address · '+value([t.address,t.brgy,t.city].filter(Boolean).join(', '))+'<br>Inactivation comments · '+value(t.inactivation_reason_comments)+'</div></details></td></tr>';
- }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Account checks match this branch’s NestGuide users by teacher ID.</p>';
+ const input=(key,label,type='text',required=false,wide=false,max=150)=>{
+  const v=type==='date'?String(t[key]??'').slice(0,10):String(t[key]??'');
+  return '<label class="staff-edit-field'+(wide?' staff-edit-wide':'')+'">'+safe(label)+'<input name="'+key+'" type="'+type+'" value="'+safe(v)+'" '+(required?'required ':'')+(type==='date'?'':'maxlength="'+max+'"')+'></label>';
+ };
+ const dialog=document.createElement('dialog');
+ dialog.className='staff-edit-dialog';dialog.setAttribute('aria-labelledby','staff-edit-title');
+ dialog.innerHTML='<style>'+
+ '#nestoffice .staff-edit-dialog{position:fixed;inset:0;margin:auto;width:min(620px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 16px 70px #0c292755;overflow:auto;box-sizing:border-box}#nestoffice .staff-edit-dialog::backdrop{background:#132b29a8}'+
+ '#nestoffice .staff-edit-form{padding:20px;display:grid;gap:12px}#nestoffice .staff-edit-form h2{margin:0;font-size:20px}#nestoffice .staff-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}#nestoffice .staff-edit-field{display:grid;gap:4px;font-size:13px;font-weight:650;min-width:0}#nestoffice .staff-edit-field input{width:100%;box-sizing:border-box;min-width:0;padding:8px;border-radius:6px;border:1px solid var(--control-line,var(--line));background:var(--surface);color:var(--ink);font:inherit;font-weight:400}#nestoffice .staff-edit-wide{grid-column:1/-1}#nestoffice .staff-edit-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}#nestoffice .staff-edit-error{color:#A12A22;font-size:13px;margin:0}#nestoffice .staff-edit-context{padding:9px 11px;border-radius:6px;background:var(--bg);font-size:13px;color:var(--sub)}@media(max-width:520px){#nestoffice .staff-edit-form{padding:15px}#nestoffice .staff-edit-grid{grid-template-columns:1fr}}'+
+ '</style><form class="staff-edit-form"><div><h2 id="staff-edit-title">Edit teacher</h2><div class="sub">'+safe(d.record.name)+' · Teacher #'+id+'</div></div>'+
+ '<div class="staff-edit-context">'+safe(t.is_active?'Active':'Inactive')+' · '+safe(t.accountLabel)+'</div>'+
+ '<div class="staff-edit-grid">'+input('first_name','First name','text',true)+input('last_name','Last name','text',true)+input('phone','Mobile number','tel',false,false,40)+input('email','Email','email',false,false,200)+input('start_date','Start date','date')+
+ (addressAvailable?input('address','Street address','text',false,true,250)+input('brgy','Barangay','text',false,false,150)+input('city','City / municipality','text',false,false,150):'')+'</div>'+
+ '<p id="staff-edit-error" class="staff-edit-error" role="alert" hidden></p><div class="staff-edit-actions"><button type="button" class="outline" id="staff-edit-cancel">Cancel</button><button type="submit" class="primary" id="staff-edit-save">Save changes</button></div></form>';
+ host.append(dialog);
+ const form=dialog.querySelector('form'),error=dialog.querySelector('#staff-edit-error'),save=dialog.querySelector('#staff-edit-save'),cancel=dialog.querySelector('#staff-edit-cancel');
+ let saving=false;
+ const live=()=>host.isConnected&&dialog.isConnected&&session===owner&&franchiseDraft===d&&ensureSession();
+ const text=key=>String(form.elements.namedItem(key)?.value??'').trim();
+ cancel.onclick=()=>{if(!saving)dialog.close();};
+ dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ form.onsubmit=async e=>{
+  e.preventDefault();if(saving||!live())return;
+  error.hidden=true;
+  const payload={franchise_id:d.id,teacher_id:id,first_name:text('first_name'),last_name:text('last_name'),phone:text('phone'),email:text('email')||null,start_date:text('start_date')||null,update_address:addressAvailable};
+  if(addressAvailable)for(const key of addressFields)payload[key]=text(key);
+  if(!payload.first_name||!payload.last_name){error.textContent='Enter the teacher’s first and last name.';error.hidden=false;return;}
+  saving=true;save.disabled=true;cancel.disabled=true;save.textContent='Saving…';
+  for(const el of form.querySelectorAll('input'))el.disabled=true;
+  try{
+   const result=await requestAPI('no_franchise_teacher_update',{method:'POST',data:payload});
+   if(result?.success!==true||Number(result.teacher_id)!==id||Number(result.franchise_id)!==d.id)throw Error('Save not confirmed');
+   if(session===owner)usage.done('Edit teacher');
+   if(!live())return;
+   d.staffNotice=payload.first_name+' '+payload.last_name+' saved.';
+   dialog.close();void loadStaff(d);
+  }catch(err){if(live()){error.textContent=err.status===404?'Teacher editing API is not published yet.':err.detail||'Could not confirm the save. Refresh the roster before retrying.';error.hidden=false;}}
+  finally{if(live()){saving=false;save.disabled=false;cancel.disabled=false;save.textContent='Save changes';for(const el of form.querySelectorAll('input'))el.disabled=false;}}
+ };
+ dialog.showModal();form.elements.namedItem('first_name')?.focus();
 }
 function auditAccounts(rows){
  return rows.map(({account:a,teacher:t})=>{
@@ -1103,7 +1152,8 @@ function franchiseAction(button) {
   if(action==='families-refresh'){void loadFamilies(franchiseDraft);return true;}
   if(action==='home-refresh'){void loadHomeAccounts(franchiseDraft);return true;}
   if(action==='accounts-refresh'){void loadAccounts(franchiseDraft);return true;}
-  if(action==='staff-refresh'){void loadStaff(franchiseDraft);return true;}
+  if(action==='staff-refresh'){if(franchiseDraft)franchiseDraft.staffNotice='';void loadStaff(franchiseDraft);return true;}
+  if(action==='staff-edit'){staffEdit(franchiseDraft,Number(button.dataset.id));return true;}
   if(action==='open-existing'){
     const record=directory.find(r=>r.id===Number(button.dataset.id));
     if(record){openExisting(record);}
