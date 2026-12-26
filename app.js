@@ -826,7 +826,7 @@ function openFranchiseCard(key,working) {
   if(!card || !franchiseDraft) return;
   if(key==='schedules'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="session-directory">'+sessionView(franchiseDraft)+'</section>';
-    drawPlan();icons();return;
+    drawPlan();void classroomEditor(franchiseDraft);icons();return;
   }
   if(key==='families'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="families-roster">'+familyView(franchiseDraft)+'</section>';
@@ -1164,26 +1164,86 @@ function enrollmentEvidence(a,records){
  const label=active?'Possible active match · Review':candidates.length?'Possible inactive match · Review':a.reported?'Reported only · No match':'No match found';
  return {label,candidates};
 }
-function entrySlots(data,audit,program,detail){
+const programNames={regular:'Regular',special_needs:'Special needs'};
+function mergeClassrooms(data,branch,records){
+ if(data?.franchise?.id!==branch||!Array.isArray(data.classrooms))throw Error('Invalid branch');
+ const rooms=new Map(data.classrooms.map(r=>[r.id,r]));
+ const displayed=records.filter(r=>r.display&&r.is_active);
+ if(displayed.length!==rooms.size||rooms.size!==data.classrooms.length)throw Error('Refresh schedules');
+ const key=r=>[r.start_time_slot,r.end_time_slot,...r.scheduled_days.slice().sort()].join('|');
+ for(const r of displayed){
+  const room=rooms.get(r.id);
+  if(room?.franchise_id!==branch||key(room)!==key(r))throw Error('Refresh schedules');
+  r.program_type=room.program_type||'unassigned';
+ }
+ return displayed;
+}
+function classroomPrograms(branch,change={}){
+ return requestAPI('no_classroom_programs',{method:'POST',data:{franchise_id:branch,apply_changes:false,...change}});
+}
+async function classroomEditor(d){
+ const host=content.querySelector('#session-directory'),table=host?.querySelector('table'),current=session;
+ if(!table||!d.report)return;
+ const valid=()=>host.isConnected&&session===current&&franchiseDraft===d;
+ const note=document.createElement('p');note.className='sub';note.setAttribute('role','status');note.textContent='Loading classroom programs…';
+ table.parentElement.after(note);
+ const header=document.createElement('th');header.textContent='Program';table.tHead.rows[0].append(header);
+ const plans=d.report.list.flatMap(s=>s.plan.filter(p=>classroom(p.k)).map(p=>({p,s})));
+ function draw(data){
+  mergeClassrooms(data,d.id,d.report.records);
+  plans.forEach(({p,s},i)=>{
+   const tr=table.tBodies[0].rows[i],cell=tr.cells[5]||tr.insertCell();
+   const room=s.groups.get(p.k)?.find(r=>r.is_active&&r.display);
+   cell.textContent='—';
+   if(!room||p.action!=='Ready')return;
+   const label=s.range+' · '+dayLabel(p.k);
+   const sel=document.createElement('select');sel.className='franchise-filter';sel.setAttribute('aria-label','Program for '+label);
+   sel.innerHTML='<option disabled value="unassigned">Choose program</option>'+Object.entries(programNames).map(([v,n])=>pfOption(v,n)).join('');
+   sel.value=room.program_type;
+   const save=document.createElement('button');save.className='outline';save.type='button';save.textContent='Save';save.hidden=true;
+   sel.onchange=()=>{save.hidden=sel.value===room.program_type;};
+   save.onclick=async()=>{
+    const value=sel.value;
+    if(!valid()||!window.confirm('Save '+programNames[value]+' for '+d.record.name+' · '+label+'? This affects future schedule choices. Existing student assignments stay unchanged.'))return;
+    sel.disabled=save.disabled=true;
+    try{
+     const result=await classroomPrograms(d.id,{session_id:room.id,program_type:value,expected_program:room.program_type,apply_changes:true});
+     if(!valid())return;
+     if(result?.franchise?.id!==d.id||!result.classrooms?.some(r=>r.id===room.id&&r.program_type===value))throw Error();
+     room.program_type=value;save.hidden=true;note.textContent=label+' · '+programNames[value]+' saved.';
+    }catch(e){if(valid())note.textContent=e.detail||'Save unconfirmed. Refresh sessions to check the program.';}
+    finally{sel.disabled=save.disabled=false;}
+   };
+   cell.replaceChildren(sel,save);
+  });
+ }
+ try{
+  const data=await classroomPrograms(d.id);if(!valid())return;
+  draw(data);note.textContent='Save each classroom separately. Enrollment combinations use the program assigned to each day.';
+ }catch(e){if(valid())note.textContent='Programs unavailable. Check the classroom programs API and refresh sessions.';}
+}
+function programForDays(slot,indices){
+ const types=indices.map(i=>{
+  const key='024'.includes(i)?'024':'135';
+  if(slot.plan.find(p=>p.k===key)?.action!=='Ready')return null;
+  return slot.groups.get(key)?.find(r=>r.is_active&&r.display)?.program_type;
+ });
+ return types.every(t=>t===types[0])?types[0]:null;
+}
+function standardTuition(detail,program,slot){
+ if(!slot.standard)return '';
+ const fee=program==='special_needs'?detail.tuition_fee_special:detail.tuition_fee;
+ return fee==null||fee===''||!Number.isFinite(Number(fee))||Number(fee)<0?'':String(fee);
+}
+function entrySlots(data,audit,program){
  const report=scheduleReport(data.sessions,null),result=[];
- const special=String(detail.special_needs_schedule||'').trim();
- const match=special.match(/^(\d{1,2}):(\d\d)\s*(?:to|-)\s*(\d{1,2}):(\d\d)\s*(am|pm)?\.?\s*(mwf|tths)(?:\s+or\s+(mwf|tths))?\.?$/i);
- const sameTime=(value,h,m,end)=>{
-  const hour=Number(value.slice(0,2));
-  if(value.slice(3)!==m)return false;
-  if(!match[5])return Number(h)>12?hour===Number(h):hour%12===Number(h)%12;
-  if(!end&&Number(match[1])>Number(match[3]))return hour%12===Number(h)%12;
-  return hour===Number(h)%12+(match[5].toLowerCase()==='pm'?12:0);
- };
- const allowed=match&&[match[6],match[7]].filter(Boolean).map(x=>x.toLowerCase()==='mwf'?'024':'135').join('');
  for(const slot of report.list){
   const seats=audit.slots.get(slot.range);
   if(!seats)continue;
-  if(program==='Special needs'&&match&&(!sameTime(slot.start,match[1],match[2],false)||!sameTime(slot.end,match[3],match[4],true)))continue;
   for(const plan of slot.plan){
    if(plan.action!=='Ready')continue;
    const indices=plan.k.split('');
-   if(program==='Special needs'&&match&&!indices.every(i=>allowed.includes(i)))continue;
+   if(programForDays(slot,indices)!==program)continue;
    const cells=indices.map(i=>seats.get(weekdays[i]));
    if(cells.some(c=>!c))continue;
    const row=slot.groups.get(plan.k).find(r=>r.is_active);
@@ -1347,14 +1407,16 @@ async function enrollmentStart(){
    return hits;
   }
   find('[data-lookup]').onclick=lookup;
+  let manualFee='';
+  el('tuition').oninput=()=>{if(!el('tuition').readOnly)manualFee=el('tuition').value;};
   function renderSlots(){
    selected=null;clearReview();
-   const facts=String(detail.special_needs_schedule||'').trim();
+   el('tuition').value=manualFee;el('tuition').readOnly=false;
    find('#slot-selected').textContent='';
    slots=entrySlots(data,audit,el('program').value,detail);
    const choices=rows=>'<div class="entry-picks">'+rows.map(s=>'<button class="slot-choice" type="button" data-slot="'+s.id+'" aria-pressed="false" '+(s.free<1?'disabled':'')+'><strong>'+safe(s.label)+'</strong><span>'+(s.free>0?s.free+' open':'Full')+'</span></button>').join('')+'</div>';
    const regular=slots.filter(s=>s.standard),alternatives=slots.filter(s=>!s.standard);
-   find('#slot-list').innerHTML=(facts?'<p class="sub">Special needs schedule · '+safe(facts)+'</p>':'')+
+   find('#slot-list').innerHTML=
     '<strong>Standard schedules</strong><p class="sub">Open seats use current active enrollments. Future changes and reserved spaces are excluded from this estimate.</p>'+
     (regular.length?choices(regular):'<p>No matching standard schedules.</p>')+
     (alternatives.length?'<details><summary>Alternative schedules</summary>'+[3,2,1].map(n=>{
@@ -1368,21 +1430,26 @@ async function enrollmentStart(){
    const next=slots.find(s=>s.id===Number(b.dataset.slot));
    if(!next||next.free<1||next===selected)return;
    clearReview();selected=next;
+   const fee=standardTuition(detail,el('program').value,next);
+   el('tuition').readOnly=fee!=='';
+   el('tuition').value=fee||manualFee;
    for(const item of form.querySelectorAll('[data-slot]'))item.setAttribute('aria-pressed',String(item===b));
    find('#slot-selected').textContent='Selected · '+selected.label;
   };
   async function load(){
    ready.textContent='Loading branch records…';
    try{
-    const [families,info]=await Promise.all(['no_franchise_families','no_franchise_get'].map(path=>requestAPI(path+'?franchise_id='+branch.id)));
+    const [families,info]=await Promise.all([requestAPI('no_franchise_families?franchise_id='+branch.id),classroomPrograms(branch.id).catch(()=>null)]);
     if(!live()||!form.isConnected)return;
-    if(families.franchise?.id!==branch.id||info.franchise?.id!==branch.id)throw Error();
-    data=families;detail=info.franchise;audit=auditFamilies(data);
-    const programs=['Playschool'];
-    if(detail.special_needs_schedule||Number(detail.tuition_fee_special)>0)programs.push('Special needs');
-    el('program').innerHTML=programs.map(p=>pfOption(p,p)).join('');
+    if(families.franchise?.id!==branch.id)throw Error();
+    data=families;audit=auditFamilies(data);
+    if(!info){ready.textContent='Family records loaded';find('#slot-list').textContent='Classroom programs unavailable. Publish API 12 and reopen enrollment.';el('program').innerHTML=pfOption('','Unavailable');return;}
+    detail=info.franchise;
+    const rooms=mergeClassrooms(info,branch.id,data.sessions);
+    const programs=Object.keys(programNames).filter(k=>rooms.some(r=>r.program_type===k));
+    el('program').innerHTML=programs.map(p=>pfOption(p,programNames[p])).join('')||pfOption('','No programs assigned');
     renderSlots();
-    ready.textContent='Branch records loaded';
+    ready.textContent=rooms.some(r=>r.program_type==='unassigned')?'Assign missing programs in Classroom Schedules.':'Branch records loaded';
     if(a?.parent_name&&a.child_name)lookup();
    }catch(e){
     if(!live()||!form.isConnected)return;
@@ -1416,7 +1483,7 @@ async function enrollmentStart(){
     line('Child',v.child_name,v.preferred_name,v.date_of_birth,v.gender,v.primary_language,v.nationality,v.home_address||v.address)+
     personLine('Emergency contact','emergency_1')+(v.extra_contact?personLine('Emergency contact 2','emergency_2'):'')+
     contacts.map(x=>line('Authorized pickup',x)).join('')+health.map(([k,q])=>line(q,v[k],v[k+'_details'])).join('')+
-    line('Program',v.program,selected.label,'Session #'+selected.id)+line('Enrollment',v.enrolled_date,'Starts '+v.start_date)+
+    line('Program',programNames[v.program],selected.label,'Session #'+selected.id)+line('Enrollment',v.enrolled_date,'Starts '+v.start_date)+
     line('Tuition','₱'+Number(v.tuition).toLocaleString('en-PH'),'Cycle starts '+v.billing_cycle_start,'Next bill '+v.next_bill_date)+
     line('Signed form on file',v.signed_date)+'<p class="sub">Preview only. Nothing has been saved.</p><button type="button" class="outline">Return to form</button></section>';
    result.querySelector('button').onclick=()=>form.scrollIntoView({block:'start'});
