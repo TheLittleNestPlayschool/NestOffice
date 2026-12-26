@@ -1115,6 +1115,15 @@ function tile(m){return '<div class="tile"><div class="tilehead"><div class="til
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function modulePage(name){if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
+function enrollmentCandidates(data,a){
+ const name=x=>String(x||'').normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');
+ const parents=new Map(data.parents.map(p=>[p.id,familyParentName(p)]));
+ const sessions=new Map(data.sessions.map(r=>[r.id,r]));
+ return data.students.filter(c=>name(a.child_name)&&name(c.name)===name(a.child_name)).map(c=>{
+  const r=sessions.get(c.session_enrolled);
+  return {student:c.name,id:c.id,active:c.is_active,parent:parents.get(c.parent_id)||'Parent unavailable',schedule:r&&Array.isArray(r.scheduled_days)?r.scheduled_days.join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot:'Schedule unavailable'};
+ });
+}
 async function enrollmentStart(){
  setPage('Enrollments');crumb.textContent='Add Enrollment';
  content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start" class="panel">Loading franchises…</section>';
@@ -1146,8 +1155,19 @@ async function enrollmentStart(){
    const data=await requestAPI('no_enrollment_appointments?franchise_id='+branch.id+'&days='+days);
    if(!live()||n!==ticket||!status.isConnected)return;
    if(data.franchise?.id!==branch.id||!Array.isArray(data.appointments)||data.appointments.some(a=>!a.event_id||!a.journey_id||!(a.scheduled_for>0)))throw Error();
-   items=data.appointments;
-   status.innerHTML=items.length?table(['Child','Parent','Scheduled · Manila','Type',''],items.map((a,i)=>'<tr><td><strong>'+safe(a.child_name||'Name unavailable')+'</strong></td><td>'+safe(a.parent_name||'—')+'</td><td>'+safe(date(a.scheduled_for))+'</td><td>'+safe(a.kind)+(a.reported?' · Reported enrolled':'')+'</td><td>'+button(i,'Enroll')+'</td></tr>').join('')):'No eligible appointments in this period.';
+   if(!data.appointments.length){status.textContent='No eligible appointments in this period.';return;}
+   status.textContent='Checking existing students…';
+   let roster=null;
+   try{
+    const r=await requestAPI('no_franchise_families?franchise_id='+branch.id);
+    if(r.franchise?.id===branch.id){auditFamilies(r);roster=r;}
+   }catch(e){}
+   if(!live()||n!==ticket||!status.isConnected)return;
+   items=data.appointments.map(a=>({...a,candidates:roster?enrollmentCandidates(roster,a):null}));
+   status.innerHTML=(!roster?'<p role="alert">Roster unavailable. Check existing families before registering. '+button('refresh','Retry')+'</p>':'')+table(['Child','Parent','Scheduled · Manila','Type',''],items.map((a,i)=>{
+    const label=!a.candidates?'Check family':a.candidates.length?'Review match':a.reported?'Review enrollment':'Enroll';
+    return '<tr><td><strong>'+safe(a.child_name||'Name unavailable')+'</strong></td><td>'+safe(a.parent_name||'—')+'</td><td>'+safe(date(a.scheduled_for))+'</td><td>'+safe(a.kind)+(a.reported?' · Reported enrolled':'')+'</td><td>'+button(i,label)+'</td></tr>';
+   }).join(''))+'<div id="en-match"></div>';
   }catch(e){if(live()&&n===ticket&&status.isConnected)status.innerHTML='Appointments unavailable. '+button('refresh','Retry')+' You can still start a new enrollment.';}
  }
  function begin(a){
@@ -1177,7 +1197,18 @@ async function enrollmentStart(){
   if(k==='back'){if(window.confirm('Discard this draft and return to appointments?'))list();}
   else if(k==='refresh')refresh();
   else if(k==='new')begin(null);
-  else if(items[Number(k)])begin(items[Number(k)]);
+  else if(k.startsWith('different-')){
+   const a=items[Number(k.slice(10))];
+   if(a?.candidates?.length)begin(a);
+  }else if(items[Number(k)]){
+   const a=items[Number(k)];
+   if(!a.candidates?.length){begin(a);return;}
+   const box=host.querySelector('#en-match');
+   box.innerHTML='<h3>Possible existing student · Journey #'+safe(a.journey_id)+'</h3><p>Compare the parent and schedule. If this is the same child, keep the existing record. No link has been saved.</p>'+
+   table(['Student','Parent on file','Status','Schedule'],a.candidates.map(c=>'<tr><td>'+safe(c.student)+' #'+safe(c.id)+'</td><td>'+safe(c.parent)+'</td><td>'+(c.active?'Active':'Inactive')+'</td><td>'+safe(c.schedule)+'</td></tr>').join(''))+
+   button('different-'+k,'Different child · Start draft');
+   box.scrollIntoView({block:'nearest'});
+  }
  };
  list();
 }
