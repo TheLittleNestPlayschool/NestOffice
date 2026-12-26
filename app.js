@@ -1466,7 +1466,18 @@ function commAudience(row){return [...new Set((Array.isArray(row.participants)?r
 function commNames(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false&&['teacher','owner','parent'].includes(p.participant_type)).map(p=>p.name||p.participant_name||p.full_name||'').filter(Boolean))].join(', ');}
 function commViewersHtml(row){
  const viewers=[{name:'Head Office administrators',detail:'All active Head Office accounts',icon:'headset'}];
- if(Number(row.franchise_id)>0)viewers.push({name:(row.franchise_name||'This franchise')+' management',detail:'Active accounts at this franchise only',icon:'building-2'});
+ if(Number(row.franchise_id)>0){
+  if(Array.isArray(row.owner_viewers)){
+   const owners=new Set();
+   for(const o of row.owner_viewers){
+    const id=Number(o.id);
+    if(!Number.isSafeInteger(id)||id<=0||owners.has(id)||o.is_active!==true||Number(o.franchise_id)!==Number(row.franchise_id))continue;
+    owners.add(id);
+    viewers.push({name:String(o.name||'').trim()||'Unnamed owner account',detail:'Franchisee · '+(row.franchise_name||'This franchise'),icon:'building-2'});
+   }
+   if(!owners.size)viewers.push({name:'No active franchise-owner accounts',detail:row.franchise_name||'This franchise',icon:'building-2'});
+  }else viewers.push({name:'Franchise-owner names unavailable',detail:'Active accounts at this franchise can view',icon:'building-2'});
+ }
  const seen=new Set();
  for(const p of (Array.isArray(row.participants)?row.participants:[])){
   if(p.is_active!==true||!['teacher','parent'].includes(p.participant_type))continue;
@@ -1494,30 +1505,30 @@ function communicationsPage(){
  setPage('Communications');
  content.innerHTML='<div class="heading comm-page-heading"><h1>Communications</h1><button class="outline" id="comm-refresh">'+icon('refresh-cw')+' Refresh</button></div>'+
  '<section id="comm-workspace"><style>'+
- '#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);width:100%;height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
+ '#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);width:100%;height:calc(100dvh - 136px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
  '#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr) minmax(230px,300px)}#nestoffice .comm-sidebar,#nestoffice .comm-thread{display:flex;flex-direction:column;min-height:0;min-width:0}'+
  '#nestoffice .comm-sidebar{border-right:1px solid var(--line)}'+
  '#nestoffice .comm-controls{display:grid;gap:7px;padding:10px;border-bottom:1px solid var(--line)}'+
  '#nestoffice .comm-categories{display:flex;gap:2px;flex-wrap:wrap}'+
- '#nestoffice .comm-categories button{font-size:12px;padding:6px 8px;border-radius:5px;font-weight:600;color:var(--sub)}'+
+ '#nestoffice .comm-categories button{font-size:13px;padding:6px 8px;border-radius:5px;font-weight:600;color:var(--sub)}'+
  '#nestoffice .comm-categories button[aria-pressed=true]{background:var(--soft);color:var(--accent)}'+
- '#nestoffice .comm-controls input,#nestoffice .comm-controls select,#nestoffice .comm-compose textarea{width:100%;min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}'+
+ '#nestoffice .comm-controls input,#nestoffice .comm-controls select,#nestoffice .comm-compose textarea{width:100%;min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--control-line,var(--line));border-radius:6px;padding:8px;font:inherit}'+
  '#nestoffice .comm-list,#nestoffice .comm-messages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}'+
  '#nestoffice button.comm-row{display:block;width:100%;padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);border-left:3px solid transparent}'+
  '#nestoffice button.comm-row:hover{background:var(--bg)}#nestoffice button.comm-row[aria-pressed=true]{background:var(--soft);border-left-color:var(--accent)}'+
  '#nestoffice .comm-rowtop{display:flex;justify-content:space-between;gap:8px;align-items:center}'+
  '#nestoffice .comm-rowtop strong,#nestoffice .comm-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}'+
- '#nestoffice .comm-preview{display:block;font-size:12px;color:var(--sub);margin-top:4px}'+
+ '#nestoffice .comm-preview{display:block;font-size:13px;color:var(--sub);margin-top:4px}'+
  '#nestoffice .comm-unread{border-radius:20px;background:#246f52;color:#fff;padding:2px 7px;font-size:11px;flex:none}'+
  '#nestoffice .comm-head{padding:12px max(16px,calc((100% - 740px)/2));border-bottom:1px solid var(--line);min-height:57px}'+
- '#nestoffice .comm-head strong{display:block;font-size:15px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-head strong{display:block;font-size:17px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-empty{padding:20px;color:var(--sub);text-align:center}'+
  '#nestoffice .comm-messages{padding:14px max(18px,calc((100% - 740px)/2));background:var(--bg);display:flex;flex-direction:column;gap:9px}'+
- '#nestoffice .comm-msg{max-width:min(82%,48ch);align-self:flex-start;min-width:0;font-size:14px}'+
+ '#nestoffice .comm-msg{max-width:min(82%,48ch);align-self:flex-start;min-width:0;font-size:15px}'+
  '#nestoffice .comm-msg.admin{align-self:flex-end}'+
  '#nestoffice .comm-bubble{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}'+
  '#nestoffice .comm-msg.admin .comm-bubble{background:var(--soft)}'+
- '#nestoffice .comm-meta{font-size:11px;color:var(--sub);margin:0 2px 4px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-meta{font-size:13px;color:var(--sub);margin:0 2px 4px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-msg.admin .comm-meta{text-align:right}'+
  '#nestoffice .comm-compose{display:grid;gap:6px;border-top:1px solid var(--line);padding:9px max(12px,calc((100% - 740px)/2))}'+
  '#nestoffice .comm-compose textarea{min-height:58px;max-height:150px;resize:vertical}'+
@@ -1525,10 +1536,10 @@ function communicationsPage(){
  '#nestoffice #comm-mobile-back{display:none}'+
  '#nestoffice .comm-details{display:none;min-width:0;min-height:0;overflow:auto;border-left:1px solid var(--line);padding:16px;background:var(--surface)}'+
  '#nestoffice #comm-workspace.comm-open .comm-details{display:block}'+
- '#nestoffice .comm-detail-heading{font-size:14px;font-weight:700;margin:0 0 12px}'+
+ '#nestoffice .comm-detail-heading{font-size:17px;font-weight:700;margin:0 0 12px}'+
  '#nestoffice .comm-detail-fields{display:grid;gap:12px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}'+
- '#nestoffice .comm-detail-fields .sub,#nestoffice .comm-person .sub{display:block;font-size:12px}'+
- '#nestoffice .comm-detail-fields strong,#nestoffice .comm-person strong{display:block;overflow-wrap:anywhere;font-size:13px;font-weight:650}'+
+ '#nestoffice .comm-detail-fields .sub,#nestoffice .comm-person .sub{display:block;font-size:13px}'+
+ '#nestoffice .comm-detail-fields strong,#nestoffice .comm-person strong{display:block;overflow-wrap:anywhere;font-size:14px;font-weight:650}'+
  '#nestoffice .comm-access-enabled{color:var(--accent)}'+
  '#nestoffice .comm-person{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid var(--line)}'+
  '#nestoffice .comm-person>div{flex:1;min-width:0}'+
@@ -1536,8 +1547,8 @@ function communicationsPage(){
  '#nestoffice .comm-viewers{margin-top:20px}'+
  '#nestoffice .comm-viewer{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--line)}'+
  '#nestoffice .comm-viewer>div{flex:1;min-width:0}'+
- '#nestoffice .comm-viewer strong{display:block;font-weight:650;font-size:13px;overflow-wrap:anywhere}'+
- '#nestoffice .comm-viewer .sub{display:block;font-size:12px}'+
+ '#nestoffice .comm-viewer strong{display:block;font-weight:650;font-size:14px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-viewer .sub{display:block;font-size:13px}'+
  '@media(max-width:1280px){#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}#nestoffice #comm-workspace.comm-open .comm-details{display:none}}'+
  '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace,#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
  '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
@@ -1584,7 +1595,7 @@ function communicationsPage(){
    const r=await requestAPI('no_comm_thread?conversation_id='+id);
    if(!live()||ticket!==threadTicket||selected!==id)return;
    if(!Array.isArray(r?.messages)||Number(r.conversation_id)!==id)throw Error('Invalid thread');
-   const thread={...row,participants:r.participants||row.participants};
+   const thread={...row,participants:r.participants||row.participants,owner_viewers:r.owner_viewers};
    subtitle.textContent=[...new Set([row.franchise_name,commNames(thread)].filter(Boolean))].join(' · ');
    const records=r.messages.filter(m=>!m.deleted_at).slice().sort((a,b)=>(Number(a.created_at)||0)-(Number(b.created_at)||0)||Number(a.id)-Number(b.id));
    messages.innerHTML=records.map(m=>'<article class="comm-msg'+(m.sender_type==='admin'?' admin':'')+'"><div class="comm-meta">'+safe([m.sender_name||commRoles[m.sender_type]||'Sender',commTime(m.created_at)].filter(Boolean).join(' · '))+'</div><div class="comm-bubble">'+safe(m.message_text||'['+(m.message_type||'Message')+']')+'</div></article>').join('')||'<p class="comm-empty">No messages yet.</p>';
