@@ -220,6 +220,7 @@ function officeConfirm(message,{title='Confirm action',confirmLabel='Confirm',ca
 function showLogin(message='') {
   if(activeConfirmation?.open)activeConfirmation.close('cancel');
   stopFeedbackCounter();
+  stopCommAttention();
   usage.end(message?'session_expired':'logout');
   clearTimeout(expiryTimer);
   expiryTimer = null;
@@ -294,6 +295,7 @@ function showDashboard(result) {
   status.textContent = 'Signed in';
   usage.start(session.token);
   startFeedbackCounter();
+  startCommAttention();
   dashboard();
 }
 
@@ -1404,10 +1406,10 @@ async function openStudentWithdrawal(){
 }
 
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
-function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+(label==='Feedback'?feedbackBadge():'')+'</button>'}
+function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+(label==='Feedback'?feedbackBadge():label==='Communications'?commAttentionBadge():'')+'</button>'}
 nav.innerHTML=navButton('Franchises','building-2')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g&&m.name!=='Franchises').map(m=>navButton(m.name,m.icon)).join('')).join('');
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
-function setPage(name,screen=name,id=null){usage.view(screen,id);crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
+function setPage(name,screen=name,id=null){if(name!=='Communications')commAttentionChanged=null;usage.view(screen,id);crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){void franchiseList('manage')}
 function enrollmentMenu(){
  if(!franchiseDraft?.record)return franchiseList('manage');
@@ -1456,6 +1458,70 @@ function showFoundRecord(target){
  row.style.background='var(--soft)';row.style.outline='2px solid var(--accent)';
  row.scrollIntoView({block:'center'});
 }
+let commAttention=null,commAttentionUnavailable=false,commAttentionTimer=null,commAttentionFlight=null,commAttentionChanged=null;
+function commAttentionBadge(){
+ return '<span class="branch-tag" data-comm-attention-count style="margin-left:auto;font-variant-numeric:tabular-nums;flex:none" hidden></span>';
+}
+function renderCommAttention(){
+ root.querySelectorAll('[data-comm-attention-count]').forEach(b=>{
+  const n=commAttention?.size;
+  b.hidden=n===undefined&&!commAttentionUnavailable;
+  b.textContent=n===undefined?'?':String(n);
+  b.style.background=n>0?'#FBBF24':'';
+  b.style.color=n>0?'#422006':'';
+  b.style.borderColor=n>0?'#FBBF24':'';
+  b.title=n===undefined?'Message reply count unavailable':n+' conversation'+(n===1?'':'s')+' awaiting a Head Office reply';
+  b.setAttribute('aria-label',b.title);
+ });
+}
+function stopCommAttention(){
+ clearInterval(commAttentionTimer);commAttentionTimer=null;commAttentionFlight=null;commAttention=null;commAttentionUnavailable=false;commAttentionChanged=null;renderCommAttention();
+}
+function startCommAttention(){
+ stopCommAttention();
+ void refreshCommAttention();
+ commAttentionTimer=setInterval(()=>{if(!document.hidden)void refreshCommAttention()},30000);
+}
+function parseCommAttention(result){
+ if(!Array.isArray(result?.items))throw Error('Invalid reply queue');
+ const pending=new Map();
+ for(const row of result.items){
+  const id=Number(row.conversation_id),message=Number(row.message_id),received=Number(row.received_at);
+  if(!Number.isSafeInteger(id)||id<=0||!Number.isSafeInteger(message)||message<=0||!Number.isFinite(received)||received<=0||!['owner','teacher','parent'].includes(row.sender_type))throw Error('Invalid reply queue item');
+  const previous=pending.get(id);
+  if(!previous||received>previous.received_at||(received===previous.received_at&&message>previous.message_id))pending.set(id,{conversation_id:id,message_id:message,received_at:received,sender_type:row.sender_type});
+ }
+ return pending;
+}
+function commAttentionKey(value){
+ return value===null?'unavailable':[...value.values()].sort((a,b)=>a.conversation_id-b.conversation_id).map(x=>x.conversation_id+':'+x.message_id+':'+x.received_at).join(',');
+}
+async function refreshCommAttention(afterCurrent=false){
+ if(!session||document.hidden||!ensureSession())return;
+ const owner=session;
+ if(commAttentionFlight){
+  if(!afterCurrent)return commAttentionFlight;
+  await commAttentionFlight;
+  if(owner!==session)return;
+  return refreshCommAttention();
+ }
+ const flight=(async()=>{
+  const previous=commAttention,wasUnavailable=commAttentionUnavailable;
+  try{
+   const result=await requestAPI('no_comm_attention',{trackUsage:false});
+   if(owner!==session)return;
+   commAttention=parseCommAttention(result);commAttentionUnavailable=false;
+  }catch(e){
+   if(owner!==session)return;
+   commAttention=null;commAttentionUnavailable=true;
+  }
+  renderCommAttention();
+  if(commAttentionKey(previous)!==commAttentionKey(commAttention)||wasUnavailable!==commAttentionUnavailable)commAttentionChanged?.(previous);
+ })();
+ commAttentionFlight=flight;
+ try{await flight}finally{if(commAttentionFlight===flight)commAttentionFlight=null;}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session)void refreshCommAttention()});
 const commRoles={teacher:'Teacher',owner:'Franchisee',parent:'Parent',admin:'Head Office',system:'System'};
 const commTime=value=>{
  if(!value)return '';
@@ -1520,6 +1586,8 @@ function communicationsPage(){
  '#nestoffice .comm-rowtop strong,#nestoffice .comm-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}'+
  '#nestoffice .comm-preview{display:block;font-size:13px;color:var(--sub);margin-top:4px}'+
  '#nestoffice .comm-unread{border-radius:20px;background:#246f52;color:#fff;padding:2px 7px;font-size:11px;flex:none}'+
+ '#nestoffice .comm-attention-filter{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid var(--control-line,var(--line));border-radius:6px;padding:7px 9px;font-size:13px;font-weight:650;text-align:left}#nestoffice .comm-attention-filter[aria-pressed=true]{background:#FFF4D1;border-color:#C99731;color:#704600}#nestoffice .comm-attention-filter:disabled{opacity:.65}'+
+ '#nestoffice .comm-reply-tag{display:inline-block;background:#FFF4D1;border:1px solid #E7C77B;color:#704600;border-radius:5px;padding:2px 6px;font-weight:650;font-size:12px;margin-top:5px}#nestoffice button.comm-row.comm-needs-reply:not([aria-pressed=true]){border-left-color:#D89925}#nestoffice .comm-attention-hint{color:#805000;font-size:13px;font-weight:650;margin:4px 0 0}'+
  '#nestoffice .comm-head{padding:12px max(16px,calc((100% - 740px)/2));border-bottom:1px solid var(--line);min-height:57px}'+
  '#nestoffice .comm-head strong{display:block;font-size:17px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-empty{padding:20px;color:var(--sub);text-align:center}'+
@@ -1551,24 +1619,37 @@ function communicationsPage(){
  '#nestoffice .comm-viewer .sub{display:block;font-size:13px}'+
  '@media(max-width:1280px){#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}#nestoffice #comm-workspace.comm-open .comm-details{display:none}}'+
  '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace,#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
- '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
- '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section><section class="comm-details" id="comm-details" aria-label="Conversation details"></section></section>';
+ '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><button type="button" id="comm-attention-filter" class="comm-attention-filter" aria-pressed="false" disabled><span>Needs reply</span><span id="comm-attention-total">…</span></button><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
+ '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p><p class="comm-attention-hint" id="comm-attention-hint" role="status" hidden></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section><section class="comm-details" id="comm-details" aria-label="Conversation details"></section></section>';
  const host=content.querySelector('#comm-workspace'),owner=session,find=id=>host.querySelector('#comm-'+id);
  const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button'),details=find('details');
  const live=()=>pfLive(host,owner);
- let role='all',items=[],selected=null,canReply=false,loading=true,sending=false,listTicket=0,threadTicket=0,ready=false;
+ const attentionFilter=find('attention-filter'),attentionTotal=find('attention-total'),attentionHint=find('attention-hint');
+ let role='all',needsOnly=false,items=[],selected=null,canReply=false,loading=true,sending=false,listTicket=0,threadTicket=0,ready=false,loadedMessageIds=new Set();
+ function renderAttentionHint(){
+  const pending=commAttention?.get(selected);
+  attentionHint.hidden=!pending;
+  attentionHint.textContent=pending?(loadedMessageIds.has(pending.message_id)?'Needs reply':'New message waiting · Refresh to view'):'';
+ }
  function showComposer(show){compose.hidden=!show;compose.style.display=show?'grid':'none';send.disabled=!show||sending;}
  function renderList(){
-  const q=search.value.trim().toLowerCase();
-  const visible=items.filter(c=>(role==='all'||commAudience(c).includes(role))&&(!branch.value||String(c.franchise_id)===branch.value)&&(!q||[c.subject,c.title,c.franchise_name,commNames(c),c.last_message_text].join(' ').toLowerCase().includes(q)));
-  if(ready)count.textContent=visible.length+' conversation'+(visible.length===1?'':'s')+(loading?' · Refreshing…':'');
+  const q=search.value.trim().toLowerCase(),pending=c=>commAttention?.get(Number(c.id));
+  attentionFilter.disabled=commAttention===null;
+  attentionFilter.setAttribute('aria-pressed',String(needsOnly&&commAttention!==null));
+  attentionFilter.title=commAttentionUnavailable?'Reply count unavailable. Try Refresh.':'Show only conversations waiting for Head Office';
+  attentionTotal.textContent=commAttention===null?(commAttentionUnavailable?'?':'…'):String(commAttention.size);
+  attentionTotal.className=commAttention?.size?'comm-reply-tag':'sub';
+  attentionTotal.style.marginTop='0';
+  const visible=items.filter(c=>(!needsOnly||commAttention===null||pending(c))&&(role==='all'||commAudience(c).includes(role))&&(!branch.value||String(c.franchise_id)===branch.value)&&(!q||[c.subject,c.title,c.franchise_name,commNames(c),c.last_message_text].join(' ').toLowerCase().includes(q))).sort((a,b)=>Number(!!pending(b))-Number(!!pending(a))||(pending(a)&&pending(b)?pending(a).received_at-pending(b).received_at:0));
+  if(ready)count.textContent=visible.length+' conversation'+(visible.length===1?'':'s')+(loading?' · Refreshing…':'')+(commAttentionUnavailable?' · Reply count unavailable':'');
+  renderAttentionHint();
   list.innerHTML=visible.map(c=>{
-   const name=commNames(c),subject=c.subject||c.title||'Conversation',unread=Math.max(0,Number(c.unread_count)||0);
-   return '<button type="button" class="comm-row" data-comm-id="'+Number(c.id)+'" aria-pressed="'+(Number(c.id)===selected)+'"><span class="comm-rowtop"><strong>'+safe(name||subject)+'</strong>'+(unread?'<span class="comm-unread">'+safe(unread)+'</span>':'')+'</span><span class="comm-preview">'+safe([c.franchise_name,commAudience(c).map(x=>commRoles[x]).join(' / '),commTime(c.last_message_at)].filter(Boolean).join(' · '))+'</span>'+(name||c.last_message_text?'<span class="comm-preview">'+safe([name?subject:'',c.last_message_text].filter(Boolean).join(' · '))+'</span>':'')+'</button>';
-  }).join('')||(ready?'<p class="comm-empty">No matching conversations.</p>':'');
+   const name=commNames(c),subject=c.subject||c.title||'Conversation',unread=Math.max(0,Number(c.unread_count)||0),waiting=pending(c);
+   return '<button type="button" class="comm-row'+(waiting?' comm-needs-reply':'')+'" data-comm-id="'+Number(c.id)+'" aria-pressed="'+(Number(c.id)===selected)+'"><span class="comm-rowtop"><strong>'+safe(name||subject)+'</strong>'+(unread?'<span class="comm-unread">'+safe(unread)+'</span>':'')+'</span><span class="comm-preview">'+safe([c.franchise_name,commAudience(c).map(x=>commRoles[x]).join(' / '),commTime(waiting?.received_at||c.last_message_at)].filter(Boolean).join(' · '))+'</span>'+(name||c.last_message_text?'<span class="comm-preview">'+safe([name?subject:'',c.last_message_text].filter(Boolean).join(' · '))+'</span>':'')+(waiting?'<span class="comm-reply-tag">Needs reply</span>':'')+'</button>';
+  }).join('')||(ready?'<p class="comm-empty">'+(needsOnly&&commAttention!==null?'No matching conversations need a reply.':'No matching conversations.')+'</p>':'');
  }
  function clearThread(){
-  ++threadTicket;selected=null;canReply=false;host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';details.replaceChildren();draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
+  ++threadTicket;selected=null;canReply=false;loadedMessageIds.clear();host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';details.replaceChildren();draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
  }
  async function refresh(){
   const ticket=++listTicket;loading=true;if(!ready)count.textContent='Loading conversations…';
@@ -1587,7 +1668,7 @@ function communicationsPage(){
  async function openThread(id,preserveDraft=false){
   if(sending)return;
   const row=items.find(x=>Number(x.id)===id);if(!row)return;
-  if(!preserveDraft&&id!==selected)draft.value='';
+  if(id!==selected){loadedMessageIds.clear();if(!preserveDraft)draft.value='';}
   selected=id;canReply=false;showComposer(false);sendStatus.textContent='';host.classList.add('comm-open');renderList();
   title.textContent=row.subject||row.title||commNames(row)||'Conversation';subtitle.textContent=[...new Set([row.franchise_name,commNames(row)].filter(Boolean))].join(' · ');details.innerHTML='<p class="sub">Loading conversation details…</p>';messages.innerHTML='<p class="comm-empty">Loading messages…</p>';
   const ticket=++threadTicket;
@@ -1598,6 +1679,7 @@ function communicationsPage(){
    const thread={...row,participants:r.participants||row.participants,owner_viewers:r.owner_viewers};
    subtitle.textContent=[...new Set([row.franchise_name,commNames(thread)].filter(Boolean))].join(' · ');
    const records=r.messages.filter(m=>!m.deleted_at).slice().sort((a,b)=>(Number(a.created_at)||0)-(Number(b.created_at)||0)||Number(a.id)-Number(b.id));
+   loadedMessageIds=new Set(records.map(m=>Number(m.id)));renderAttentionHint();
    messages.innerHTML=records.map(m=>'<article class="comm-msg'+(m.sender_type==='admin'?' admin':'')+'"><div class="comm-meta">'+safe([m.sender_name||commRoles[m.sender_type]||'Sender',commTime(m.created_at)].filter(Boolean).join(' · '))+'</div><div class="comm-bubble">'+safe(m.message_text||'['+(m.message_type||'Message')+']')+'</div></article>').join('')||'<p class="comm-empty">No messages yet.</p>';
    messages.scrollTop=messages.scrollHeight;
    canReply=r.can_reply===true;showComposer(canReply);details.innerHTML=commDetailHtml(thread,canReply);icons();
@@ -1605,23 +1687,30 @@ function communicationsPage(){
   }catch(e){if(live()&&ticket===threadTicket){messages.innerHTML='<p class="comm-empty">Unable to load this conversation. Select it again to retry.</p>';details.innerHTML='<p class="sub">Conversation details unavailable.</p>';}}
  }
  host.querySelector('.comm-categories').onclick=e=>{const b=e.target.closest('[data-comm-role]');if(!b)return;role=b.dataset.commRole;host.querySelectorAll('[data-comm-role]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderList();};
+ attentionFilter.onclick=()=>{if(commAttention!==null){needsOnly=!needsOnly;renderList();}};
+ commAttentionChanged=previous=>{
+  if(!live())return;
+  renderList();
+  if(ready&&!loading&&!sending&&commAttention!==null&&commAttentionKey(previous)!==commAttentionKey(commAttention))void refresh();
+ };
  search.oninput=renderList;branch.onchange=renderList;
  list.onclick=e=>{const b=e.target.closest('[data-comm-id]');if(b&&!sending)void openThread(Number(b.dataset.commId),Number(b.dataset.commId)===selected);};
  find('mobile-back').onclick=()=>{host.classList.remove('comm-open');};
- content.querySelector('#comm-refresh').onclick=async()=>{if(sending)return;await refresh();if(live()&&selected)void openThread(selected,true);};
+ content.querySelector('#comm-refresh').onclick=async()=>{if(sending)return;await Promise.all([refresh(),refreshCommAttention(true)]);if(live()&&selected)void openThread(selected,true);};
  compose.onsubmit=async e=>{
   e.preventDefault();const text=draft.value.trim(),id=selected;
   if(!text||!canReply||!id||sending||!live())return;
   sending=true;send.disabled=true;draft.disabled=true;sendStatus.textContent='Sending…';
   try{
    const r=await requestAPI('no_comm_send',{method:'POST',data:{conversation_id:id,message_text:text,reply_to_message_id:0}});
-   if(!live())return;
    if(r?.success!==true||Number(r.conversation_id)!==id)throw Error('Unconfirmed send');
+   if(owner===session)void refreshCommAttention(true);
+   if(!live())return;
    draft.value='';sending=false;draft.disabled=false;await refresh();if(live()&&selected===id)void openThread(id,true);
   }catch(e){if(live()){sendStatus.textContent='Send not confirmed. Refresh the conversation before trying again.';canReply=false;send.disabled=true;}}
   finally{if(live()){sending=false;draft.disabled=false;send.disabled=!canReply;}}
  };
- icons();void refresh();
+ icons();renderList();void refresh();void refreshCommAttention();
 }
 
 function modulePage(name){if(name==='Communications'){communicationsPage();return;}if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Feedback'||name==='Parent Follow-ups'){feedbackPage();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Franchises">← Franchises</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
