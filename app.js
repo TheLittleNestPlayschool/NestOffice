@@ -1297,8 +1297,8 @@ async function enrollmentStart(){
   const people=[['parent','Primary guardian'],['second_parent','Second guardian'],['emergency_1','Emergency contact 1'],['emergency_2','Emergency contact 2']];
   const pickups=sec(4,'Authorized pickups','<p class="sub">Select only those authorized on the signed form.</p>'+people.map(([k])=>'<label class="check-field"><input type="checkbox" name="pickup_'+k+'"><span data-person="'+k+'"></span></label>').join('')+'<div class="entry-stack" id="pickup-list"></div><button type="button" class="outline" data-add-pickup>Add another person</button>');
   const safety=sec(5,'Health &amp; safety','<div class="entry-stack">'+health.map(([key,q])=>choice(key,q,['No','Yes'])+'<label class="field" hidden>Details and care instructions<textarea name="'+key+'_details" required disabled></textarea></label>').join('')+'</div>');
-  const program=sec(6,'Program &amp; schedule','<div class="entry-stack">'+grid('<label class="field">Program<select name="program" required><option value="">Loading…</option></select></label>'+field('start_date','First attendance','date'))+'<div id="slot-list" class="entry-stack"></div><div id="slot-selected" role="status"></div><div id="program-check" hidden>'+check('eligible','I checked that the branch offers this program on every selected day.')+'</div></div>');
-  const billing=sec(7,'Tuition &amp; billing',grid(field('enrolled_date','Enrollment date','date',true,false,today)+field('tuition','Tuition (₱)','number',true,false,'','min="0" step="0.01"')+field('billing_cycle_start','Billing cycle starts','date')+field('next_bill_date','Next billing date','date'))+'<p class="sub" id="fee-note">Enter the agreed billing dates from the form.</p>');
+  const program=sec(6,'Program &amp; schedule','<div class="entry-stack">'+grid('<label class="field">Program<select name="program" required><option value="">Loading…</option></select></label>'+field('start_date','First attendance','date'))+'<div id="slot-list" class="entry-stack"></div><div id="slot-selected" role="status"></div></div>');
+  const billing=sec(7,'Tuition &amp; billing',grid(field('enrolled_date','Enrollment date','date',true,false,today)+field('tuition','Tuition (₱)','number',true,false,'','min="0" step="0.01"')+field('billing_cycle_start','Billing cycle starts','date')+field('next_bill_date','Next billing date','date')));
   const signed=sec(8,'Signed paper form',check('signed','Signed enrollment form is on file at the franchise')+field('signed_date','Date signed','date',true,false,'','max="'+today+'"'));
   const pair=(l,r)=>'<div class="entry-pair">'+l+r+'</div>';
   host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Draft only. Leaving discards entries.</p></div>'+button('back','← Start over')+'</div>'+pair(parent,child)+'<div class="entry-row"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div>'+pair(emergency,pickups)+safety+program+pair(billing,signed)+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review only · No records will be saved.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
@@ -1349,20 +1349,15 @@ async function enrollmentStart(){
   find('[data-lookup]').onclick=lookup;
   function renderSlots(){
    selected=null;clearReview();
-   const special=el('program').value==='Special needs';
    const facts=String(detail.special_needs_schedule||'').trim();
-   const verify=special||!!facts;
-   find('#program-check').hidden=!verify;
-   Object.assign(el('eligible'),{checked:false,required:verify,disabled:!verify});
-   el('tuition').value='';find('#slot-selected').textContent='';
-   find('#fee-note').textContent='Choose a schedule to check tuition.';
+   find('#slot-selected').textContent='';
    slots=entrySlots(data,audit,el('program').value,detail);
    const choices=rows=>'<div class="entry-picks">'+rows.map(s=>'<button class="slot-choice" type="button" data-slot="'+s.id+'" aria-pressed="false" '+(s.free<1?'disabled':'')+'><strong>'+safe(s.label)+'</strong><span>'+(s.free>0?s.free+' open':'Full')+'</span></button>').join('')+'</div>';
    const regular=slots.filter(s=>s.standard),alternatives=slots.filter(s=>!s.standard);
    find('#slot-list').innerHTML=(facts?'<p class="sub">Special needs schedule · '+safe(facts)+'</p>':'')+
     '<strong>Standard schedules</strong><p class="sub">Open seats use current active enrollments. Future changes and reserved spaces are excluded from this estimate.</p>'+
     (regular.length?choices(regular):'<p>No matching standard schedules.</p>')+
-    (alternatives.length?'<details><summary>Alternative schedules · Additional tuition applies</summary>'+[3,2,1].map(n=>{
+    (alternatives.length?'<details><summary>Alternative schedules</summary>'+[3,2,1].map(n=>{
      const group=alternatives.filter(s=>s.count===n);
      return group.length?'<details><summary>'+n+(n===1?' day':' days')+' per week</summary>'+choices(group)+'</details>':'';
     }).join('')+'</details>':'');
@@ -1372,11 +1367,9 @@ async function enrollmentStart(){
    const b=e.target.closest('[data-slot]');if(!b||b.disabled)return;
    const next=slots.find(s=>s.id===Number(b.dataset.slot));
    if(!next||next.free<1||next===selected)return;
-   clearReview();selected=next;el('eligible').checked=false;
+   clearReview();selected=next;
    for(const item of form.querySelectorAll('[data-slot]'))item.setAttribute('aria-pressed',String(item===b));
    find('#slot-selected').textContent='Selected · '+selected.label;
-   el('tuition').value=selected.standard?(el('program').value==='Special needs'?detail.tuition_fee_special:detail.tuition_fee)??'':'';
-   find('#fee-note').textContent=selected.standard?'Verify the agreed tuition and billing dates against the form.':'Alternative schedule · Enter the agreed premium tuition from the form.';
   };
   async function load(){
    ready.textContent='Loading branch records…';
