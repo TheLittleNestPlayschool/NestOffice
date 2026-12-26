@@ -177,7 +177,48 @@ window.addEventListener('error',()=>usageEvent('script_error'));
 window.addEventListener('unhandledrejection',()=>usageEvent('promise_error'));
 return {start(token){context={};pending='';startUsage(token,'login')},end:endUsage,view,done,api,event:usageEvent};
 })();
+// Application confirmation dialogs use the native modal focus trap with NestOffice styling.
+let activeConfirmation=null;
+function officeConfirm(message,{title='Confirm action',confirmLabel='Confirm',cancelLabel='Cancel'}={}){
+ if(activeConfirmation||!ensureSession())return Promise.resolve(false);
+ const owner=session;
+ const dialog=document.createElement('dialog');
+ dialog.className='no-confirm-dialog';
+ dialog.setAttribute('aria-labelledby','no-confirm-title');
+ dialog.setAttribute('aria-describedby','no-confirm-message');
+ dialog.innerHTML='<form method="dialog"><div class="no-confirm-title" id="no-confirm-title"></div><p id="no-confirm-message"></p><div class="no-confirm-actions"><button class="outline" value="cancel" autofocus></button><button class="primary" value="confirm"></button></div></form>';
+ dialog.querySelector('#no-confirm-title').textContent=title;
+ dialog.querySelector('#no-confirm-message').textContent=message;
+ const buttons=dialog.querySelectorAll('button');
+ buttons[0].textContent=cancelLabel;
+ buttons[1].textContent=confirmLabel;
+ const style=document.createElement('style');
+ style.textContent=`
+ #nestoffice .no-confirm-dialog{position:fixed;inset:0;margin:auto;width:min(460px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;box-sizing:border-box;border:1px solid var(--line,#d5ded9);border-radius:12px;padding:24px;background:var(--surface,#fff);color:inherit;box-shadow:0 20px 60px rgba(18,45,34,.2)}
+ #nestoffice .no-confirm-dialog::backdrop{background:rgba(22,42,34,.44)}
+ #nestoffice .no-confirm-title{font-size:19px;font-weight:700;line-height:1.35}
+ #nestoffice #no-confirm-message{margin:12px 0 22px;font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+ #nestoffice .no-confirm-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+ #nestoffice .no-confirm-actions button{min-height:38px;justify-content:center;padding:9px 15px}
+ `;
+ dialog.prepend(style);
+ root.append(dialog);
+ return new Promise(resolve=>{
+  const finish=()=>{
+   if(activeConfirmation!==dialog)return;
+   const confirmed=dialog.returnValue==='confirm'&&session===owner;
+   activeConfirmation=null;
+   dialog.remove();
+   resolve(confirmed);
+  };
+  activeConfirmation=dialog;
+  dialog.addEventListener('close',finish,{once:true});
+  try{dialog.showModal();}catch(e){finish();}
+ });
+}
+
 function showLogin(message='') {
+  if(activeConfirmation?.open)activeConfirmation.close('cancel');
   usage.end(message?'session_expired':'logout');
   clearTimeout(expiryTimer);
   expiryTimer = null;
@@ -763,7 +804,8 @@ function drawPlan(){
  const valid=()=>box.isConnected&&d===franchiseDraft&&current===session;
  async function check(previous){
   if(!valid())return;
-  if(previous&&!window.confirm('Create '+previous.missing+' hidden enrollment combinations for '+d.record.name+'? Existing sessions will be preserved.'))return;
+  if(previous&&!await officeConfirm('Create '+previous.missing+' hidden enrollment combinations for '+d.record.name+'? Existing sessions will be preserved.',{title:'Create enrollment combinations',confirmLabel:'Create combinations'}))return;
+  if(!valid()||!ensureSession())return;
   box.textContent=previous?'Creating combinations…':'Checking live sessions…';
   try{
    const data=await requestAPI('no_franchise_sessions_generate',{method:'POST',data:{franchise_id:d.id,ranges,apply_changes:!!previous,preview_signature:previous?.signature||''}});
@@ -1169,7 +1211,7 @@ async function pfDetail(id,notice=''){
    pfPanel('Internal notes','<p style="white-space:pre-wrap">'+safe(f.internal_notes||'No notes recorded.')+'</p>')+'<div id="pf-message" class="franchise-notice" role="status" hidden></div>';
   const msg=host.querySelector('#pf-message');
   const run=async(form,fn)=>{const b=form.querySelector('button[type=submit]');if(b.disabled)return;b.disabled=true;msg.hidden=true;try{await fn()}catch(e){if(pfLive(host,current)){msg.hidden=false;msg.textContent=pfError(e);msg.scrollIntoView({block:'nearest'})}}finally{b.disabled=false}};
-  const send=host.querySelector('#pf-send');if(send)send.onsubmit=e=>{e.preventDefault();if(!window.confirm('Send this exit survey to '+(p.full_name||'this family')+' through NestHome?'))return;run(send,async()=>{
+  const send=host.querySelector('#pf-send');if(send)send.onsubmit=async e=>{e.preventDefault();if(!await officeConfirm('Send this exit survey to '+(p.full_name||'this family')+' through NestHome?',{title:'Send exit survey',confirmLabel:'Send survey'}))return;if(!pfLive(host,current)||!send.isConnected)return;run(send,async()=>{
     const created=await pfPost('no_exit_survey_create',{followup_id:Number(id),language:selected?.status==='created'?selected.language:send.elements.language.value});
     if(created.status==='created')await pfPost('no_exit_survey_mark_sent',{survey_id:created.survey_id});
     if(pfLive(host,current))pfDetail(id,'Exit survey available in NestHome.');
@@ -1411,7 +1453,8 @@ async function classroomEditor(d){
    sel.onchange=()=>{save.hidden=sel.value===room.program_type;};
    save.onclick=async()=>{
     const value=sel.value;
-    if(!valid()||!window.confirm('Save '+programNames[value]+' for '+d.record.name+' · '+label+'? This affects future schedule choices. Existing student assignments stay unchanged.'))return;
+    if(!valid()||!await officeConfirm('Save '+programNames[value]+' for '+d.record.name+' · '+label+'? This affects future schedule choices. Existing student assignments stay unchanged.',{title:'Change classroom program',confirmLabel:'Save program'}))return;
+    if(!valid()||!ensureSession()||sel.value!==value)return;
     sel.disabled=save.disabled=true;
     try{
      const result=await classroomPrograms(d.id,{session_id:room.id,program_type:value,expected_program:room.program_type,apply_changes:true});
@@ -1481,7 +1524,7 @@ async function enrollmentStart(){
    if(!valid())return;
    if(preview.student?.is_active!==true||preview.student?.franchise_id!==branch.id||preview.applied!==false||preview.journey?.id!==a.journey_id||preview.journey.franchise_id!==branch.id||!preview.journey.enrolled||preview.student?.id!==c.id||preview.parent?.id!==c.parentId||preview.student.parent_id!==c.parentId||preview.event_id!==a.event_id)throw Error();
    const question=['Link reported enrollment at '+branch.name+'?',a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id,'Appointment: '+a.child_name+' / '+(a.parent_name||'Parent unavailable'),'Student: '+preview.student.name+' #'+c.id,'Parent: '+familyParentName(preview.parent)+' #'+c.parentId,'Only the existing journey’s student and parent links will be saved.'].join('\n');
-   if(!window.confirm(question)){note.textContent='No changes made.';return;}
+   if(!await officeConfirm(question,{title:'Link existing enrollment',confirmLabel:'Link enrollment'})){note.textContent='No changes made.';return;}
    if(!valid())return;
    saving=true;
    note.textContent='Saving link…';
@@ -1705,7 +1748,8 @@ async function enrollmentStart(){
     if(saving||!live()||!save.isConnected)return;
     if(guardian&&guardian.value===''){note.textContent='Choose a parent record first.';return;}
     if(!payload){
-     if(!window.confirm('Enroll '+v.child_name+' at '+branch.name+' · '+selected.label+' for ₱'+v.tuition+'?'))return;
+     if(!await officeConfirm([v.child_name,branch.name,selected.label,'Tuition: ₱'+Number(v.tuition).toLocaleString('en-PH',{maximumFractionDigits:2}),'Save this enrollment?'].join('\n'),{title:'Confirm enrollment',confirmLabel:'Save enrollment'}))return;
+     if(saving||!live()||!save.isConnected)return;
      const fields={...v};
      for(const key of ["email","address","second_parent_name","second_parent_relationship","second_parent_phone","second_parent_email","second_parent_address","emergency_2_name","emergency_2_relationship","emergency_2_phone","gender","nationality","home_address"])fields[key]??='';
      fields.home_address||=fields.address;
@@ -1741,11 +1785,11 @@ async function enrollmentStart(){
    result.scrollIntoView({block:'start'});
   };
  }
- host.onclick=e=>{
+ host.onclick=async e=>{
   const b=e.target.closest('[data-en]');if(!b||!live())return;
   const k=b.dataset.en;
   if(k==='another'){list();return;}
-  if(k==='back'){if(window.confirm('Discard this draft and return to appointments?'))list();}
+  if(k==='back'){if(await officeConfirm('Discard this draft and return to appointments?',{title:'Discard enrollment draft',confirmLabel:'Discard draft'})&&live()&&b.isConnected)list();}
   else if(k==='refresh')refresh();
   else if(k==='new')begin(null);
   else if(k.startsWith('link-')){
