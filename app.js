@@ -1566,7 +1566,7 @@ async function enrollmentStart(){
   const billing=sec(7,'Tuition &amp; billing',grid(field('enrolled_date','Enrollment date','date',true,false,today)+field('tuition','Tuition (₱)','number',true,false,'','min="0" step="0.01"')+field('billing_cycle_start','Billing cycle starts','date')+field('next_bill_date','Next billing date','date')));
   const signed=sec(8,'Signed paper form',check('signed','Signed enrollment form is on file at the franchise')+field('signed_date','Date signed','date',true,false,'','max="'+today+'"'));
   const pair=(l,r)=>'<div class="entry-pair">'+l+r+'</div>';
-  host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Draft only. Leaving discards entries.</p></div>'+button('back','← Start over')+'</div>'+pair(parent,child)+'<div class="entry-row"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div>'+pair(emergency,pickups)+safety+program+pair(billing,signed)+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review only · No records will be saved.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
+  host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Unsaved until confirmed.</p></div>'+button('back','← Start over')+'</div>'+pair(parent,child)+'<div class="entry-row"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div>'+pair(emergency,pickups)+safety+program+pair(billing,signed)+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review the details before saving.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
   const form=host.querySelector('form'),find=q=>form.querySelector(q),el=k=>form.elements.namedItem(k);
   const result=find('#entry-result'),existing=find('#existing'),ready=find('#ready-note');
   const values=()=>Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,String(v).trim()]));
@@ -1590,8 +1590,10 @@ async function enrollmentStart(){
    }
   }
   sync();
-  const clearReview=()=>{result.textContent='';};
+  let saving=false;
+  const clearReview=()=>{if(!saving)result.textContent='';};
   form.oninput=e=>{
+   if(result.contains(e.target))return;
    clearReview();sync();
    if(['parent_name','child_name','email','phone'].includes(e.target.name))existing.textContent='';
   };
@@ -1677,7 +1679,10 @@ async function enrollmentStart(){
    if(!selected||selected.free<1)return warn('Select an available schedule.');
    if(v.date_of_birth>v.start_date)return warn('Check the birth date and start date.');
    if(v.next_bill_date<v.billing_cycle_start)return warn('Next billing date precedes the start of the billing cycle.');
+   if(saving)return;
    const hits=lookup();
+   const row=data.sessions.find(x=>x.id===selected.id);
+   if(!row)return warn('Reload the schedule.');
    const line=(label,...parts)=>'<p><strong>'+safe(label)+'</strong> · '+parts.filter(Boolean).map(safe).join(' · ')+'</p>';
    const personLine=(label,k)=>line(label,v[k+'_name'],v[k+'_relationship'],v[k+'_phone'],v[k+'_email'],v[k+'_address']);
    result.innerHTML='<section><h2>Enrollment review · '+safe(branch.name)+'</h2>'+
@@ -1690,14 +1695,56 @@ async function enrollmentStart(){
     contacts.map(x=>line('Authorized pickup',x)).join('')+health.map(([k,q])=>line(q,v[k],v[k+'_details'])).join('')+
     line('Program',programNames[v.program],selected.label,'Session #'+selected.id)+line('Enrollment',v.enrolled_date,'Starts '+v.start_date)+
     line('Tuition','₱'+Number(v.tuition).toLocaleString('en-PH'),'Cycle starts '+v.billing_cycle_start,'Next bill '+v.next_bill_date)+
-    line('Signed form on file',v.signed_date)+'<p class="sub">Preview only. Nothing has been saved.</p><button type="button" class="outline">Return to form</button></section>';
-   result.querySelector('button').onclick=()=>form.scrollIntoView({block:'start'});
+    line('Signed form on file',v.signed_date)+
+    (hits.length?'<label class="field">Parent record<select data-guardian><option value="">Choose the correct family…</option>'+hits.filter(h=>h.p.is_active).map(({p})=>pfOption(p.id,familyParentName(p)+' #'+p.id)).join('')+'<option value="0">New parent with different contact details</option></select></label><p class="sub">An existing parent’s contact details will stay unchanged. The signed details are kept with this registration.</p>':'')+
+    '<p role="status" data-save-note></p><div class="entry-row"><button type="button" class="outline">Return to form</button><button type="button" class="primary" data-save-registration>Save enrollment</button></div></section>';
+   const edit=result.querySelector('button'),save=result.querySelector('[data-save-registration]'),note=result.querySelector('[data-save-note]'),guardian=result.querySelector('[data-guardian]');
+   edit.onclick=()=>{clearReview();form.scrollIntoView({block:'start'});};
+   let payload;
+   save.onclick=async()=>{
+    if(saving||!live()||!save.isConnected)return;
+    if(guardian&&guardian.value===''){note.textContent='Choose a parent record first.';return;}
+    if(!payload){
+     if(!window.confirm('Enroll '+v.child_name+' at '+branch.name+' · '+selected.label+' for ₱'+v.tuition+'?'))return;
+     const fields={...v};
+     for(const key of ["email","address","second_parent_name","second_parent_relationship","second_parent_phone","second_parent_email","second_parent_address","emergency_2_name","emergency_2_relationship","emergency_2_phone","gender","nationality","home_address"])fields[key]??='';
+     fields.home_address||=fields.address;
+     payload={request_key:crypto.randomUUID(),franchise_id:branch.id,session_id:row.id,parent_id:Number(guardian?.value||0),journey_id:a?.journey_id||0,event_id:a?.event_id||0,form:fields,
+      schedule:[row.start_time_slot,row.end_time_slot,row.scheduled_days.slice().sort().join(','),row.display].join('|')};
+    }
+    saving=true;
+    const controls=[...form.querySelectorAll('input:enabled,select:enabled,textarea:enabled,button:enabled')];
+    controls.forEach(c=>c.disabled=true);
+    note.textContent='Saving enrollment…';
+    const owner=session;
+    try{
+     const r=await requestAPI('no_enrollment_save',{method:'POST',data:payload});
+     if(r?.success!==true||r.request_key!==payload.request_key||r.franchise_id!==branch.id||!(r.student_id>0&&r.parent_id>0))throw Error();
+     if(owner!==session)return;
+     const d=drafts.get(branch.id);
+     if(d){void loadFamilies(d);void loadHomeAccounts(d);}
+     if(!live()||!save.isConnected)return;
+     usage.done('Enrollment draft');
+     host.innerHTML='<div class="franchise-form"><h2>Enrollment saved</h2><p>'+safe(v.child_name)+' · Student #'+Number(r.student_id)+' · Parent #'+Number(r.parent_id)+'</p><p>'+safe(branch.name)+' · '+safe(selected.label)+'</p>'+(a?'<p>Linked to Journey #'+Number(a.journey_id)+'.</p>':'')+'<button class="primary" type="button" data-en="another">New enrollment</button></div>';
+    }catch(error){
+     if(!live()||!save.isConnected)return;
+     saving=false;
+     if(error.status===400||error.status===422){
+      controls.forEach(c=>c.disabled=false);payload=null;
+      note.textContent=error.detail||'Check the details and review again.';
+     }else{
+      save.disabled=false;save.textContent='Retry same enrollment';
+      note.textContent='Save unconfirmed. Retry here with the same reference or check Students & Families before starting over.';
+     }
+    }
+   };
    result.scrollIntoView({block:'start'});
   };
  }
  host.onclick=e=>{
   const b=e.target.closest('[data-en]');if(!b||!live())return;
   const k=b.dataset.en;
+  if(k==='another'){list();return;}
   if(k==='back'){if(window.confirm('Discard this draft and return to appointments?'))list();}
   else if(k==='refresh')refresh();
   else if(k==='new')begin(null);
