@@ -2,7 +2,7 @@
 const root=document.getElementById('nestoffice');
 const modules=[
 {group:'Operations',name:'Franchises',icon:'building-2',desc:'Branch details, setup and franchise accounts.',add:'Add Franchise',ops:['Add Franchise','Edit Franchise','Manage Owners','Configure Programs & Fees','Manage Branch Settings','Close or Reactivate Franchise']},
-{group:'Operations',name:'Parent Follow-ups',icon:'message-square-heart',desc:'Inactive families, exit surveys and follow-up.',ops:[]},
+{group:'Operations',name:'Feedback',icon:'message-square-heart',desc:'Parent, franchise and teacher feedback.',ops:[]},
 {group:'Operations',name:'Communications',icon:'messages-square',desc:'NestTalk messages and franchise updates.',ops:['Franchise messages','Trial feedback']},
 {group:'Management',name:'Curriculum',icon:'book-open',desc:'Activities, session content and learning resources.',add:'Add Content',ops:['Add Content','Edit Session Content','Manage Learning Skills','Manage Resources','Manage Curriculum Calendar']},
 {group:'Management',name:'Advertising & Sales',icon:'megaphone',desc:'Inquiries, trials, ad settings and Ads Journey.',add:'Add Inquiry',ops:['Add Inquiry','Edit Inquiry','Merge Inquiries','Correct Journey Stage','Manage Ad Settings','Manage Follow-up Rules']},
@@ -219,6 +219,7 @@ function officeConfirm(message,{title='Confirm action',confirmLabel='Confirm',ca
 
 function showLogin(message='') {
   if(activeConfirmation?.open)activeConfirmation.close('cancel');
+  stopFeedbackCounter();
   usage.end(message?'session_expired':'logout');
   clearTimeout(expiryTimer);
   expiryTimer = null;
@@ -246,14 +247,15 @@ function ensureSession() {
   return true;
 }
 
-async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
+async function requestAPI(path, {method='GET', data, authenticated=true, trackUsage=true}={}) {
+  const requestOwner=session;
   const headers = {Accept: 'application/json'};
   if (authenticated) {
     if (!ensureSession()) throw new Error('Please sign in again.');
     headers.Authorization = 'Bearer ' + session.token;
   }
   if (data !== undefined) headers['Content-Type'] = 'application/json';
-  const report=usage.api(path);
+  const report=trackUsage?usage.api(path):()=>{};
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -263,7 +265,7 @@ async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
     });
     if (!response.ok) {
       if(response.status===401)report("api_failed",401);
-      if (authenticated && response.status === 401) showLogin('Please sign in again.');
+      if (authenticated && response.status === 401 && session===requestOwner) showLogin('Please sign in again.');
       const error = new Error('API request failed');
       error.status = response.status;
       try {const body=await response.json();if(typeof body?.message==='string')error.detail=body.message;}catch(_){}
@@ -291,6 +293,7 @@ function showDashboard(result) {
   profile.querySelector('.profile-name').textContent = String(session.user.name || session.user.email || 'Head Office');
   status.textContent = 'Signed in';
   usage.start(session.token);
+  startFeedbackCounter();
   dashboard();
 }
 
@@ -1162,12 +1165,68 @@ const pfTable=(labels,rows)=>'<div class="franchise-list" style="overflow:auto">
 const pfRow=cols=>'<tr>'+cols.map(x=>'<td>'+safe(pfText(x))+'</td>').join('')+'</tr>';
 const pfOption=(value,label,selected)=>'<option value="'+safe(value)+'"'+(String(value)===String(selected)?' selected':'')+'>'+safe(label)+'</option>';
 const pfSurveyStatus=s=>s.status==='completed'?'Completed':s.status==='in_progress'?'In progress':s.status==='sent'?(s.opened_at?'Opened':'Sent'):s.status==='created'?'Not sent':pfStatus(s.status);
-function pfHead(title,back=true){return (back?'<button type="button" class="back" data-pf="list">← Parent Follow-ups</button>':'<button type="button" class="back" data-page="Franchises">← Franchises</button>')+'<div class="heading"><div><h1>'+safe(title)+'</h1><p class="sub">Family feedback and head office follow-up</p></div></div>'}
+function pfHead(title){return '<button type="button" class="back" data-pf="list">← Withdrawal feedback</button><div class="heading"><div><h1>'+safe(title)+'</h1><p class="sub">Feedback / Parent feedback / Withdrawal feedback</p></div></div>'}
 let pfState={status:'pending',branch:'',page:1,branches:[],names:new Map()};
+let feedbackPending=null,feedbackTimer=null,feedbackFlight=null,feedbackOwner=null;
+function feedbackBadge(){
+ return '<span class="branch-tag" data-feedback-count style="margin-left:auto;font-variant-numeric:tabular-nums" hidden></span>';
+}
+function renderFeedbackCount(){
+ root.querySelectorAll('[data-feedback-count]').forEach(b=>{
+  b.hidden=feedbackPending===null;
+  if(feedbackPending===null)return;
+  b.textContent=String(feedbackPending);
+  b.classList.toggle('branch-tag-ready',feedbackPending>0);
+  b.title=feedbackPending+' pending withdrawal feedback '+(feedbackPending===1?'case':'cases');
+  b.setAttribute('aria-label',b.title);
+ });
+}
+function stopFeedbackCounter(){
+ clearInterval(feedbackTimer);feedbackTimer=null;feedbackPending=null;feedbackFlight=null;feedbackOwner=null;renderFeedbackCount();
+}
+function startFeedbackCounter(){
+ stopFeedbackCounter();
+ void refreshFeedbackCount();
+ feedbackTimer=setInterval(()=>{if(!document.hidden)void refreshFeedbackCount()},60000);
+}
+async function refreshFeedbackCount(){
+ if(!session||document.hidden||!ensureSession())return;
+ if(feedbackFlight&&feedbackOwner===session)return feedbackFlight;
+ const owner=session;feedbackOwner=owner;
+ const flight=(async()=>{
+  try{
+   const result=await requestAPI('no_parent_followups_get?status=pending&page=1&per_page=25',{trackUsage:false});
+   if(owner!==session)return;
+   const f=result?.followups;
+   if(!result?.success||!Array.isArray(f?.items))throw Error('Count unavailable');
+   const n=f.itemsTotal;
+   if(Number.isInteger(n)&&n>=0)feedbackPending=n;
+   else if(f.nextPage==null&&(!f.pageTotal||f.pageTotal===1))feedbackPending=f.items.length;
+   else feedbackPending=null;
+   renderFeedbackCount();
+  }catch(e){
+   if(owner===session){feedbackPending=null;renderFeedbackCount()}
+  }
+ })();
+ feedbackFlight=flight;
+ try{await flight}finally{if(feedbackFlight===flight){feedbackFlight=null;feedbackOwner=null}}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session)void refreshFeedbackCount()});
+function feedbackHeader(section='parent',kind='withdrawal'){
+ const tab=(value,label,active,badge=false)=>'<button type="button" data-pf="'+value+'" '+(active?'aria-current="page"':'')+'>'+label+(badge?feedbackBadge():'')+'</button>';
+ return '<div class="heading"><h1>Feedback</h1></div><div class="franchise-tabs" aria-label="Feedback groups">'+tab('parent','Parent feedback',section==='parent',true)+tab('franchise','Franchise feedback',section==='franchise')+tab('teacher','Teacher feedback',section==='teacher')+'</div>'+
+ (section==='parent'?'<div class="franchise-tabs" aria-label="Parent feedback categories">'+tab('regular','Regular feedback',kind==='regular')+tab('withdrawal','Withdrawal feedback',kind==='withdrawal',true)+'</div>':'');
+}
+function feedbackPage(section='parent',kind='withdrawal'){
+ if(section==='parent'&&kind==='withdrawal'){pfList(1);return;}
+ setPage('Feedback',section==='parent'?'Regular parent feedback':section==='franchise'?'Franchise feedback':'Teacher feedback');
+ content.innerHTML=feedbackHeader(section,kind)+'<div class="franchise-form"><p><strong>'+ (section==='parent'?'Regular parent feedback':section==='franchise'?'Franchise feedback':'Teacher feedback')+'</strong></p><p class="sub">'+(section==='parent'?'NestHome feedback is collected already. The reporting screen will be connected here.':'This feedback section will be developed later.')+'</p></div>';
+ renderFeedbackCount();icons();void refreshFeedbackCount();
+}
 function pfLive(host,current){return host.isConnected&&session===current&&ensureSession()}
 function pfError(e){return e.status===401?'Please sign in again.':e.detail||'Unable to complete the request. Please try again.'}
 async function pfGet(path,params={}){const q=new URLSearchParams(params).toString();const r=await requestAPI(path+(q?'?'+q:''));if(!r?.success)throw Error('Unexpected response');return r}
-async function pfPost(path,data){const r=await requestAPI(path,{method:'POST',data});if(!r?.success)throw Error('Unexpected response');if(data.apply!==false&&path!=='no_student_withdraw')usage.done(path);return r}
+async function pfPost(path,data){const r=await requestAPI(path,{method:'POST',data});if(!r?.success)throw Error('Unexpected response');if(data.apply!==false){if(path!=='no_student_withdraw')usage.done(path);void refreshFeedbackCount();}return r}
 async function pfBranches(host,current){
  if(pfState.branches.length)return pfState.branches;
  const r=await requestAPI('no_franchise_list');
@@ -1178,8 +1237,8 @@ async function pfBranches(host,current){
 }
 function pfBranchName(id){return pfState.branches.find(x=>Number(x.id)===Number(id))?.name||'Branch #'+id}
 async function pfList(page=1){
- setPage('Parent Follow-ups');pfState.page=page;
- content.innerHTML=pfHead('Parent Follow-ups',false)+'<div id="pf-list"><div class="franchise-top"><label>Status <select class="franchise-filter" data-pf-filter="status">'+Object.entries(pfStatuses).map(([v,l])=>pfOption(v,l,pfState.status)).join('')+'</select></label><label>Franchise <select class="franchise-filter" data-pf-filter="branch">'+pfOption('','All franchises',pfState.branch)+pfState.branches.map(b=>pfOption(b.id,b.name,pfState.branch)).join('')+'</select></label><button class="outline" data-pf="refresh">Refresh</button><button class="primary" data-pf="create">Add inactive family</button></div><div id="pf-rows" role="status">Loading follow-ups…</div></div>';icons();
+ setPage('Feedback','Withdrawal feedback');pfState.page=page;
+ content.innerHTML=feedbackHeader('parent','withdrawal')+'<div id="pf-list"><div class="franchise-top" style="justify-content:flex-start;align-items:flex-end"><label style="min-width:160px">Status <select class="franchise-filter" data-pf-filter="status">'+Object.entries(pfStatuses).map(([v,l])=>pfOption(v,l,pfState.status)).join('')+'</select></label><label style="min-width:210px">Franchise <select class="franchise-filter" data-pf-filter="branch">'+pfOption('','All franchises',pfState.branch)+pfState.branches.map(b=>pfOption(b.id,b.name,pfState.branch)).join('')+'</select></label><button class="outline" data-pf="refresh">Refresh</button><button class="primary" data-pf="create">Add inactive family</button></div><div id="pf-rows" role="status">Loading follow-ups…</div></div>';renderFeedbackCount();icons();void refreshFeedbackCount();
  const host=content.querySelector('#pf-list'),current=session,rows=host.querySelector('#pf-rows');
  host.querySelector('[data-pf-filter="status"]').onchange=e=>{pfState.status=e.target.value;pfList(1)};
  host.querySelector('[data-pf-filter="branch"]').onchange=e=>{pfState.branch=e.target.value;pfList(1)};
@@ -1189,6 +1248,7 @@ async function pfList(page=1){
   if(!pfLive(host,current))return;
   const branchSelect=host.querySelector('[data-pf-filter="branch"]');branchSelect.innerHTML=pfOption('','All franchises',pfState.branch)+pfState.branches.map(b=>pfOption(b.id,b.name,pfState.branch)).join('');
   const f=r.followups;if(!Array.isArray(f?.items))throw Error('Invalid follow-ups');
+  if(params.status==='pending'&&!params.franchise_id&&Number.isInteger(f.itemsTotal)&&f.itemsTotal>=0){feedbackPending=f.itemsTotal;renderFeedbackCount()}
   rows.innerHTML='<p class="sub" style="margin-bottom:10px">'+safe(f.itemsTotal??f.items.length)+' matching cases</p>'+pfTable(['Franchise','Family','Inactive since','Sessions','Status','Next contact',''],f.items.length?f.items.map(x=>{
     const n=pfState.names.get(Number(x.parent_id));
     return '<tr>'+[pfBranchName(x.franchise_id),n||'Parent #'+x.parent_id+' · Student #'+x.student_id,pfDate(x.inactivated_at),x.total_sessions_attended??'—',pfStatus(x.status),pfDate(x.followup_date)].map(v=>'<td>'+safe(v)+'</td>').join('')+'<td><button class="link" data-pf="detail" data-id="'+safe(x.id)+'">Open '+icon('chevron-right')+'</button></td></tr>'
@@ -1214,7 +1274,7 @@ function pfSnapshot(f){
  pfPanel('Previous parent feedback',feedback.length?pfTable(['Question','Answer','Comments'],feedback.map(r=>pfRow([r.question_snapshot||r.question_code,pfAnswer(r),r.comments]))):'<p class="sub">No recorded answers in this snapshot.</p>');
 }
 async function pfDetail(id,notice=''){
- setPage('Parent Follow-ups','Follow-up case');content.innerHTML=pfHead('Follow-up case')+'<div id="pf-detail" role="region">Loading case…</div>';const host=content.querySelector('#pf-detail'),current=session;
+ setPage('Feedback','Follow-up case');content.innerHTML=pfHead('Follow-up case')+'<div id="pf-detail" role="region">Loading case…</div>';const host=content.querySelector('#pf-detail'),current=session;
  try{
   const r=await pfGet('no_parent_followup_detail',{followup_id:id});if(!pfLive(host,current))return;
   const f=r.followup,p=r.parent||{},children=pfArray(r.children),surveys=pfArray(r.surveys);
@@ -1248,7 +1308,7 @@ async function pfDetail(id,notice=''){
  }catch(e){if(pfLive(host,current))host.innerHTML='<p role="alert">'+safe(pfError(e))+'</p><button class="outline" data-pf="detail" data-id="'+safe(id)+'">Retry</button>'}
 }
 async function pfCreate(){
- setPage('Parent Follow-ups','Add inactive family');content.innerHTML=pfHead('Add inactive family')+'<div id="pf-create" class="franchise-form"><p role="status">Loading franchises…</p></div>';const host=content.querySelector('#pf-create'),current=session;
+ setPage('Feedback','Add inactive family');content.innerHTML=pfHead('Add inactive family')+'<div id="pf-create" class="franchise-form"><p role="status">Loading franchises…</p></div>';const host=content.querySelector('#pf-create'),current=session;
  try{
   const branches=await pfBranches(host,current);if(!pfLive(host,current))return;
   host.innerHTML='<form id="pf-create-form"><div class="form-fields"><label class="field">Franchise<select name="branch" required>'+pfOption('','Select franchise','')+branches.map(x=>pfOption(x.id,x.name,pfState.branch)).join('')+'</select></label><label class="field">Inactive family<select name="parent" required disabled><option value="">Select franchise first</option></select></label><label class="field">Child<select name="student" required disabled><option value="">Select family first</option></select></label><label class="field">Inactivation date and time (Philippines)<input type="datetime-local" name="inactivated_at" required step="1"></label><label class="field wide">Reported reason (optional)<input name="reported_reason"></label><label class="field wide">Reported comments (optional)<textarea name="reported_comments"></textarea></label></div><div class="form-actions"><button type="submit" class="primary">Preview case</button></div></form><div id="pf-preview" role="status"></div><p class="sub" style="margin-top:10px">Only already-inactive families can be added. This does not change enrollment or account status or send a survey.</p>';
@@ -1274,7 +1334,7 @@ async function pfCreate(){
   };
  }catch(e){if(pfLive(host,current))host.textContent=pfError(e)}
 }
-function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'list':pfList(pfState.page);break;case 'refresh':pfList(pfState.page);break;case 'page':if(Number(b.dataset.pageNumber)>0)pfList(Number(b.dataset.pageNumber));break;case 'detail':pfDetail(Number(b.dataset.id));break;case 'create':pfCreate();break}return true}
+function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'parent':case 'withdrawal':pfList(1);break;case 'regular':feedbackPage('parent','regular');break;case 'franchise':feedbackPage('franchise');break;case 'teacher':feedbackPage('teacher');break;case 'list':pfList(pfState.page);break;case 'refresh':pfList(pfState.page);break;case 'page':if(Number(b.dataset.pageNumber)>0)pfList(Number(b.dataset.pageNumber));break;case 'detail':pfDetail(Number(b.dataset.id));break;case 'create':pfCreate();break}return true}
 
 
 /* Confirmed student withdrawals. The Xano task creates follow-up cases separately. */
@@ -1331,7 +1391,7 @@ async function openStudentWithdrawal(){
       if(!pfLive(host,current))return;
       if(out.apply!==true||out.student_withdrawn!==true||Number(out.student_id)!==child.id)throw Error('Withdrawal not confirmed');
       usage.done('Withdraw Student');const draft=drafts.get(selectedBranch.id);if(draft){void loadFamilies(draft);void loadHomeAccounts(draft);}
-      host.innerHTML='<div class="franchise-notice saved" role="status"><strong>Withdrawal recorded.</strong><p>'+safe(child.name||child.preferred_name||'Student #'+child.id)+' is now inactive.</p><p>'+(out.followup_queued?'Parent follow-up queued. The scheduled task will create the case in Parent Follow-ups.':'The parent remains active. No family exit survey is queued.')+'</p></div><div class="form-actions"><button class="primary" data-op="Withdraw Student" data-module="Students">Record another withdrawal</button><button class="outline" data-page="Parent Follow-ups">Parent Follow-ups</button></div>';
+      host.innerHTML='<div class="franchise-notice saved" role="status"><strong>Withdrawal recorded.</strong><p>'+safe(child.name||child.preferred_name||'Student #'+child.id)+' is now inactive.</p><p>'+(out.followup_queued?'Parent follow-up queued. The scheduled task will create the case in Feedback → Withdrawal feedback.':'The parent remains active. No family exit survey is queued.')+'</p></div><div class="form-actions"><button class="primary" data-op="Withdraw Student" data-module="Students">Record another withdrawal</button><button class="outline" data-page="Feedback">Withdrawal feedback</button></div>';
       icons();
      }catch(err){
       if(pfLive(host,current)){const errorMessage=pfError(err)+' Student list refreshed. Verify the current status before retrying.';committing=false;branch.disabled=false;reason.disabled=false;student.disabled=false;await load();if(pfLive(host,current))result.textContent=errorMessage}
@@ -1344,7 +1404,7 @@ async function openStudentWithdrawal(){
 }
 
 function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
-function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
+function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+(label==='Feedback'?feedbackBadge():'')+'</button>'}
 nav.innerHTML=navButton('Franchises','building-2')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g&&m.name!=='Franchises').map(m=>navButton(m.name,m.icon)).join('')).join('');
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
 function setPage(name,screen=name,id=null){usage.view(screen,id);crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
@@ -1396,7 +1456,7 @@ function showFoundRecord(target){
  row.style.background='var(--soft)';row.style.outline='2px solid var(--accent)';
  row.scrollIntoView({block:'center'});
 }
-function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Franchises">← Franchises</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
+function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Feedback'||name==='Parent Follow-ups'){feedbackPage();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Franchises">← Franchises</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
 function enrollmentWords(value){
  return String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
