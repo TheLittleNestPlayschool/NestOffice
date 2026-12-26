@@ -1466,9 +1466,9 @@ function commAudience(row){return [...new Set((Array.isArray(row.participants)?r
 function commNames(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false&&['teacher','owner','parent'].includes(p.participant_type)).map(p=>p.name||p.participant_name||p.full_name||'').filter(Boolean))].join(', ');}
 function communicationsPage(){
  setPage('Communications');
- content.innerHTML='<div class="heading"><h1>Communications</h1><button class="outline" id="comm-refresh">'+icon('refresh-cw')+' Refresh</button></div>'+
+ content.innerHTML='<div class="heading comm-page-heading"><h1>Communications</h1><button class="outline" id="comm-refresh">'+icon('refresh-cw')+' Refresh</button></div>'+
  '<section id="comm-workspace"><style>'+
- '#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
+ '#nestoffice .comm-page-heading{max-width:1080px;margin-inline:auto}#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);width:100%;max-width:1080px;margin-inline:auto;height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
  '#nestoffice .comm-sidebar,#nestoffice .comm-thread{display:flex;flex-direction:column;min-height:0;min-width:0}'+
  '#nestoffice .comm-sidebar{border-right:1px solid var(--line)}'+
  '#nestoffice .comm-controls{display:grid;gap:7px;padding:10px;border-bottom:1px solid var(--line)}'+
@@ -1486,10 +1486,10 @@ function communicationsPage(){
  '#nestoffice .comm-head{padding:12px 16px;border-bottom:1px solid var(--line);min-height:57px}'+
  '#nestoffice .comm-head strong{display:block;font-size:15px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-empty{padding:20px;color:var(--sub);text-align:center}'+
- '#nestoffice .comm-messages{padding:12px 16px;background:var(--bg);display:flex;flex-direction:column;gap:10px}'+
- '#nestoffice .comm-msg{max-width:85%;align-self:flex-start;min-width:0}'+
+ '#nestoffice .comm-messages{padding:14px 18px;background:var(--bg);display:flex;flex-direction:column;gap:10px}'+
+ '#nestoffice .comm-msg{max-width:min(82%,48ch);align-self:flex-start;min-width:0;font-size:14px}'+
  '#nestoffice .comm-msg.admin{align-self:flex-end}'+
- '#nestoffice .comm-bubble{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 11px;white-space:pre-wrap;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-bubble{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}'+
  '#nestoffice .comm-msg.admin .comm-bubble{background:var(--soft)}'+
  '#nestoffice .comm-meta{font-size:11px;color:var(--sub);margin:0 2px 4px;overflow-wrap:anywhere}'+
  '#nestoffice .comm-msg.admin .comm-meta{text-align:right}'+
@@ -1497,7 +1497,7 @@ function communicationsPage(){
  '#nestoffice .comm-compose textarea{min-height:58px;max-height:150px;resize:vertical}'+
  '#nestoffice .comm-compose-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}'+
  '#nestoffice #comm-mobile-back{display:none}'+
- '@media(max-width:700px){#nestoffice #comm-workspace{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
+ '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
  '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
  '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section></section>';
  const host=content.querySelector('#comm-workspace'),owner=session,find=id=>host.querySelector('#comm-'+id);
