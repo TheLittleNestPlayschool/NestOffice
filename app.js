@@ -3,7 +3,7 @@ const root=document.getElementById('nestoffice');
 const modules=[
 {group:'Operations',name:'Franchises',icon:'building-2',desc:'Branch details, setup and franchise accounts.',add:'Add Franchise',ops:['Add Franchise','Edit Franchise','Manage Owners','Configure Programs & Fees','Manage Branch Settings','Close or Reactivate Franchise']},
 {group:'Operations',name:'Feedback',icon:'message-square-heart',desc:'Parent, franchise and teacher feedback.',ops:[]},
-{group:'Operations',name:'Communications',icon:'messages-square',desc:'NestTalk messages and franchise updates.',ops:['Franchise messages','Trial feedback']},
+{group:'Operations',name:'Communications',icon:'messages-square',desc:'Messages with teachers, franchisees and parents.',ops:[]},
 {group:'Management',name:'Curriculum',icon:'book-open',desc:'Activities, session content and learning resources.',add:'Add Content',ops:['Add Content','Edit Session Content','Manage Learning Skills','Manage Resources','Manage Curriculum Calendar']},
 {group:'Management',name:'Advertising & Sales',icon:'megaphone',desc:'Inquiries, trials, ad settings and Ads Journey.',add:'Add Inquiry',ops:['Add Inquiry','Edit Inquiry','Merge Inquiries','Correct Journey Stage','Manage Ad Settings','Manage Follow-up Rules']},
 {group:'Management',name:'Finance',icon:'wallet',desc:'Fees, payments, royalties and adjustments.',add:'Record Payment',ops:['Record Payment','Correct Payment','Manage Packages & Fees','Manage Royalties','Manage Refunds']},
@@ -1456,7 +1456,122 @@ function showFoundRecord(target){
  row.style.background='var(--soft)';row.style.outline='2px solid var(--accent)';
  row.scrollIntoView({block:'center'});
 }
-function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Feedback'||name==='Parent Follow-ups'){feedbackPage();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Franchises">← Franchises</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
+const commRoles={teacher:'Teacher',owner:'Franchisee',parent:'Parent',admin:'Head Office',system:'System'};
+const commTime=value=>{
+ if(!value)return '';
+ const d=new Date(typeof value==='string'&&/^\d+$/.test(value)?Number(value):value);
+ return Number.isNaN(d.getTime())?'':new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'Asia/Manila'}).format(d);
+};
+function commAudience(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false).map(p=>String(p.participant_type||'').toLowerCase()).concat(String(row.created_by_type||'').toLowerCase()).filter(t=>['teacher','owner','parent'].includes(t)))];}
+function commNames(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false&&['teacher','owner','parent'].includes(p.participant_type)).map(p=>p.name||p.participant_name||p.full_name||'').filter(Boolean))].join(', ');}
+function communicationsPage(){
+ setPage('Communications');
+ content.innerHTML='<div class="heading"><h1>Communications</h1><button class="outline" id="comm-refresh">'+icon('refresh-cw')+' Refresh</button></div>'+
+ '<section id="comm-workspace"><style>'+
+ '#nestoffice #comm-workspace{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);height:calc(100dvh - 126px);min-height:440px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}'+
+ '#nestoffice .comm-sidebar,#nestoffice .comm-thread{display:flex;flex-direction:column;min-height:0;min-width:0}'+
+ '#nestoffice .comm-sidebar{border-right:1px solid var(--line)}'+
+ '#nestoffice .comm-controls{display:grid;gap:7px;padding:10px;border-bottom:1px solid var(--line)}'+
+ '#nestoffice .comm-categories{display:flex;gap:2px;flex-wrap:wrap}'+
+ '#nestoffice .comm-categories button{font-size:12px;padding:6px 8px;border-radius:5px;font-weight:600;color:var(--sub)}'+
+ '#nestoffice .comm-categories button[aria-pressed=true]{background:var(--soft);color:var(--accent)}'+
+ '#nestoffice .comm-controls input,#nestoffice .comm-controls select,#nestoffice .comm-compose textarea{width:100%;min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}'+
+ '#nestoffice .comm-list,#nestoffice .comm-messages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}'+
+ '#nestoffice button.comm-row{display:block;width:100%;padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);border-left:3px solid transparent}'+
+ '#nestoffice button.comm-row:hover{background:var(--bg)}#nestoffice button.comm-row[aria-pressed=true]{background:var(--soft);border-left-color:var(--accent)}'+
+ '#nestoffice .comm-rowtop{display:flex;justify-content:space-between;gap:8px;align-items:center}'+
+ '#nestoffice .comm-rowtop strong,#nestoffice .comm-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}'+
+ '#nestoffice .comm-preview{display:block;font-size:12px;color:var(--sub);margin-top:4px}'+
+ '#nestoffice .comm-unread{border-radius:20px;background:#246f52;color:#fff;padding:2px 7px;font-size:11px;flex:none}'+
+ '#nestoffice .comm-head{padding:12px 16px;border-bottom:1px solid var(--line);min-height:57px}'+
+ '#nestoffice .comm-head strong{display:block;font-size:15px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-empty{padding:20px;color:var(--sub);text-align:center}'+
+ '#nestoffice .comm-messages{padding:12px 16px;background:var(--bg);display:flex;flex-direction:column;gap:10px}'+
+ '#nestoffice .comm-msg{max-width:85%;align-self:flex-start;min-width:0}'+
+ '#nestoffice .comm-msg.admin{align-self:flex-end}'+
+ '#nestoffice .comm-bubble{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 11px;white-space:pre-wrap;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-msg.admin .comm-bubble{background:var(--soft)}'+
+ '#nestoffice .comm-meta{font-size:11px;color:var(--sub);margin:0 2px 4px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-msg.admin .comm-meta{text-align:right}'+
+ '#nestoffice .comm-compose{display:grid;gap:6px;border-top:1px solid var(--line);padding:9px 12px}'+
+ '#nestoffice .comm-compose textarea{min-height:58px;max-height:150px;resize:vertical}'+
+ '#nestoffice .comm-compose-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}'+
+ '#nestoffice #comm-mobile-back{display:none}'+
+ '@media(max-width:700px){#nestoffice #comm-workspace{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
+ '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
+ '<section class="comm-thread" aria-label="Conversation"><div class="comm-head"><button class="link" id="comm-mobile-back" type="button">← Conversations</button><strong id="comm-title">Messages</strong><p class="sub" id="comm-subtitle"></p></div><div id="comm-messages" class="comm-messages"><p class="comm-empty">Select a conversation.</p></div><form id="comm-compose" class="comm-compose" hidden style="display:none"><textarea id="comm-draft" name="message" aria-label="Reply message" placeholder="Write a reply…" required maxlength="8000"></textarea><div class="comm-compose-actions"><p id="comm-send-status" class="sub" role="status"></p><button class="primary" type="submit">'+icon('send')+' Send</button></div></form></section></section>';
+ const host=content.querySelector('#comm-workspace'),owner=session,find=id=>host.querySelector('#comm-'+id);
+ const list=find('list'),search=find('search'),branch=find('branch'),count=find('count'),messages=find('messages'),title=find('title'),subtitle=find('subtitle'),compose=find('compose'),draft=find('draft'),sendStatus=find('send-status'),send=compose.querySelector('button');
+ const live=()=>pfLive(host,owner);
+ let role='all',items=[],selected=null,canReply=false,loading=true,sending=false,listTicket=0,threadTicket=0,ready=false;
+ function showComposer(show){compose.hidden=!show;compose.style.display=show?'grid':'none';send.disabled=!show||sending;}
+ function renderList(){
+  const q=search.value.trim().toLowerCase();
+  const visible=items.filter(c=>(role==='all'||commAudience(c).includes(role))&&(!branch.value||String(c.franchise_id)===branch.value)&&(!q||[c.subject,c.title,c.franchise_name,commNames(c),c.last_message_text].join(' ').toLowerCase().includes(q)));
+  if(ready)count.textContent=visible.length+' conversation'+(visible.length===1?'':'s')+(loading?' · Refreshing…':'');
+  list.innerHTML=visible.map(c=>{
+   const name=commNames(c),subject=c.subject||c.title||'Conversation',unread=Math.max(0,Number(c.unread_count)||0);
+   return '<button type="button" class="comm-row" data-comm-id="'+Number(c.id)+'" aria-pressed="'+(Number(c.id)===selected)+'"><span class="comm-rowtop"><strong>'+safe(name||subject)+'</strong>'+(unread?'<span class="comm-unread">'+safe(unread)+'</span>':'')+'</span><span class="comm-preview">'+safe([c.franchise_name,commAudience(c).map(x=>commRoles[x]).join(' / '),commTime(c.last_message_at)].filter(Boolean).join(' · '))+'</span>'+(name||c.last_message_text?'<span class="comm-preview">'+safe([name?subject:'',c.last_message_text].filter(Boolean).join(' · '))+'</span>':'')+'</button>';
+  }).join('')||(ready?'<p class="comm-empty">No matching conversations.</p>':'');
+ }
+ function clearThread(){
+  ++threadTicket;selected=null;canReply=false;host.classList.remove('comm-open');title.textContent='Messages';subtitle.textContent='';draft.value='';sendStatus.textContent='';messages.innerHTML='<p class="comm-empty">Select a conversation.</p>';showComposer(false);renderList();
+ }
+ async function refresh(){
+  const ticket=++listTicket;loading=true;if(!ready)count.textContent='Loading conversations…';
+  try {
+   const r=await requestAPI('no_comm_inbox');
+   if(!live()||ticket!==listTicket)return;
+   if(!Array.isArray(r?.items))throw new Error('Invalid inbox response');
+   items=r.items.filter(c=>Number.isSafeInteger(Number(c.id))&&Number(c.id)>0).sort((a,b)=>(Number(b.last_message_at)||0)-(Number(a.last_message_at)||0));
+   ready=true;loading=false;
+   const oldBranch=branch.value,branches=new Map(items.filter(c=>c.franchise_id&&c.franchise_name).map(c=>[String(c.franchise_id),c.franchise_name]));
+   branch.innerHTML=pfOption('','All franchises',oldBranch)+[...branches].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,n])=>pfOption(id,n,oldBranch)).join('');
+   if(selected&&!items.some(c=>Number(c.id)===selected))clearThread();
+   renderList();
+  }catch(e){if(live()&&ticket===listTicket){loading=false;ready=false;items=[];clearThread();count.textContent='Inbox unavailable';list.innerHTML='<p class="comm-empty">'+safe(e.status===404?'Messaging connection not yet configured.':'Unable to load conversations. Refresh to try again.')+'</p>';}}
+ }
+ async function openThread(id,preserveDraft=false){
+  if(sending)return;
+  const row=items.find(x=>Number(x.id)===id);if(!row)return;
+  if(!preserveDraft&&id!==selected)draft.value='';
+  selected=id;canReply=false;showComposer(false);sendStatus.textContent='';host.classList.add('comm-open');renderList();
+  title.textContent=row.subject||row.title||commNames(row)||'Conversation';subtitle.textContent=[row.franchise_name,commNames(row)].filter(Boolean).join(' · ');messages.innerHTML='<p class="comm-empty">Loading messages…</p>';
+  const ticket=++threadTicket;
+  try{
+   const r=await requestAPI('no_comm_thread?conversation_id='+id);
+   if(!live()||ticket!==threadTicket||selected!==id)return;
+   if(!Array.isArray(r?.messages)||Number(r.conversation_id)!==id)throw Error('Invalid thread');
+   const thread={...row,participants:r.participants||row.participants};
+   subtitle.textContent=[row.franchise_name,commNames(thread)].filter(Boolean).join(' · ');
+   const records=r.messages.filter(m=>!m.deleted_at).slice().sort((a,b)=>(Number(a.created_at)||0)-(Number(b.created_at)||0)||Number(a.id)-Number(b.id));
+   messages.innerHTML=records.map(m=>'<article class="comm-msg'+(m.sender_type==='admin'?' admin':'')+'"><div class="comm-meta">'+safe([m.sender_name||commRoles[m.sender_type]||'Sender',commTime(m.created_at)].filter(Boolean).join(' · '))+'</div><div class="comm-bubble">'+safe(m.message_text||'['+(m.message_type||'Message')+']')+'</div></article>').join('')||'<p class="comm-empty">No messages yet.</p>';
+   messages.scrollTop=messages.scrollHeight;
+   canReply=r.can_reply===true;showComposer(canReply);
+   if(!canReply)subtitle.textContent+=(subtitle.textContent?' · ':'')+'Read only';
+  }catch(e){if(live()&&ticket===threadTicket){messages.innerHTML='<p class="comm-empty">Unable to load this conversation. Select it again to retry.</p>';}}
+ }
+ host.querySelector('.comm-categories').onclick=e=>{const b=e.target.closest('[data-comm-role]');if(!b)return;role=b.dataset.commRole;host.querySelectorAll('[data-comm-role]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderList();};
+ search.oninput=renderList;branch.onchange=renderList;
+ list.onclick=e=>{const b=e.target.closest('[data-comm-id]');if(b&&!sending)void openThread(Number(b.dataset.commId),Number(b.dataset.commId)===selected);};
+ find('mobile-back').onclick=()=>{host.classList.remove('comm-open');};
+ content.querySelector('#comm-refresh').onclick=async()=>{if(sending)return;await refresh();if(live()&&selected)void openThread(selected,true);};
+ compose.onsubmit=async e=>{
+  e.preventDefault();const text=draft.value.trim(),id=selected;
+  if(!text||!canReply||!id||sending||!live())return;
+  sending=true;send.disabled=true;draft.disabled=true;sendStatus.textContent='Sending…';
+  try{
+   const r=await requestAPI('no_comm_send',{method:'POST',data:{conversation_id:id,message_text:text,reply_to_message_id:0}});
+   if(!live())return;
+   if(r?.success!==true||Number(r.conversation_id)!==id)throw Error('Unconfirmed send');
+   draft.value='';sending=false;draft.disabled=false;await refresh();if(live()&&selected===id)void openThread(id,true);
+  }catch(e){if(live()){sendStatus.textContent='Send not confirmed. Refresh the conversation before trying again.';canReply=false;send.disabled=true;}}
+  finally{if(live()){sending=false;draft.disabled=false;send.disabled=!canReply;}}
+ };
+ icons();void refresh();
+}
+
+function modulePage(name){if(name==='Communications'){communicationsPage();return;}if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Feedback'||name==='Parent Follow-ups'){feedbackPage();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Franchises">← Franchises</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
 function enrollmentWords(value){
  return String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
