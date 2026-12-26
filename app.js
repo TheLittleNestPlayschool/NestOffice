@@ -1124,11 +1124,29 @@ function enrollmentMenu(){
  icons();
 }
 function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
-function enrollmentCandidates(data,a){
- const name=x=>String(x||'').normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');
+function enrollmentWords(value){
+ return String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+function possibleEnrollment(row,a){
+ const same=(x,y)=>{
+  const left=enrollmentWords(x),right=enrollmentWords(y);
+  if(!left||!right)return false;
+  const one=left.split(' '),two=right.split(' ');
+  return left===right||(one.length>1&&two.length>1&&one[0]===two[0]&&one.at(-1)===two.at(-1));
+ };
+ return same(row.student,a.child_name)||(row.parentId&&same(row.parent,a.parent_name));
+}
+function enrollmentSearch(rows,value){
+ const words=enrollmentWords(value).split(' ').filter(Boolean);
+ return rows.filter(r=>{
+  const text=enrollmentWords([r.student,r.parent,r.id].join(' '));
+  return words.every(w=>text.includes(w));
+ });
+}
+function enrollmentCandidates(data){
  const parents=new Map(data.parents.map(p=>[p.id,familyParentName(p)]));
  const sessions=new Map(data.sessions.map(r=>[r.id,r]));
- return data.students.filter(c=>name(a.child_name)&&name(c.name)===name(a.child_name)).map(c=>{
+ return data.students.map(c=>{
   const r=sessions.get(c.session_enrolled);
   return {student:c.name,id:c.id,parentId:c.parent_id,active:c.is_active,parent:parents.get(c.parent_id)||'Parent unavailable',schedule:r&&Array.isArray(r.scheduled_days)?r.scheduled_days.join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot:'Schedule unavailable'};
  });
@@ -1205,7 +1223,8 @@ async function enrollmentStart(){
     if(r.franchise?.id===branch.id){auditFamilies(r);roster=r;}
    }catch(e){}
    if(!live()||n!==ticket||!status.isConnected)return;
-   items=data.appointments.map(a=>({...a,candidates:roster?enrollmentCandidates(roster,a):null}));
+   const records=roster?enrollmentCandidates(roster):null;
+   items=data.appointments.map(a=>({...a,records,candidates:records?.filter(r=>possibleEnrollment(r,a))||null}));
    status.innerHTML=(!roster?'<p role="alert">Roster unavailable. Check existing families before registering. '+button('refresh','Retry')+'</p>':'')+table(['Child','Parent','Scheduled · Manila','Type',''],items.map((a,i)=>{
     const label=!a.candidates?'Check family':a.candidates.length?'Review match':a.reported?'Review enrollment':'Enroll';
     return '<tr><td><strong>'+safe(a.child_name||'Name unavailable')+'</strong></td><td>'+safe(a.parent_name||'—')+'</td><td>'+safe(date(a.scheduled_for))+'</td><td>'+safe(a.kind)+(a.reported?' · Reported enrolled':'')+'</td><td>'+button(i,label)+'</td></tr>';
@@ -1246,19 +1265,30 @@ async function enrollmentStart(){
   else if(k==='new')begin(null);
   else if(k.startsWith('link-')){
    const [,i,j]=k.split('-');const a=items[i];
-   void reviewLink(a,a?.candidates?.[j],b);
+   void reviewLink(a,a?.records?.[j],b);
   }
   else if(k.startsWith('different-')){
    const a=items[Number(k.slice(10))];
-   if(a?.candidates?.length)begin(a);
+   if(a)begin(a);
   }else if(items[Number(k)]){
    ++ticket;
    const a=items[Number(k)];
-   if(!a.candidates?.length){begin(a);return;}
+   if(!a.records||(!a.reported&&!a.candidates.length)){begin(a);return;}
    const box=host.querySelector('#en-match');
-   box.innerHTML='<h3>Possible existing student · Journey #'+safe(a.journey_id)+'</h3><p>Compare the parent and schedule before linking. Only reported enrollments can be linked here.</p>'+
-   table(['Student','Parent on file','Status','Schedule',''],a.candidates.map((c,j)=>'<tr><td>'+safe(c.student)+' #'+safe(c.id)+'</td><td>'+safe(c.parent)+'</td><td>'+(c.active?'Active':'Inactive')+'</td><td>'+safe(c.schedule)+'</td><td>'+(a.reported&&c.active&&c.parentId?button('link-'+k+'-'+j,'Review & link',true):'—')+'</td></tr>').join(''))+'<p role="status"></p>'+
-   button('different-'+k,'Different child · Start draft');
+   box.innerHTML='<div class="franchise-form" style="margin-top:14px;max-width:none"><div class="franchise-top"><div><h2>Find existing student</h2><p class="sub">'+safe(a.child_name||'Child name unavailable')+' · '+safe(a.parent_name||'Parent name unavailable')+' · Journey #'+safe(a.journey_id)+'</p></div>'+button('different-'+k,'Start a new draft')+'</div>'+
+    '<label class="field" style="max-width:460px">Search this franchise<input type="search" placeholder="Student name, parent name or student ID" autocomplete="off"></label>'+
+    '<div id="en-hits" style="margin-top:12px"></div><p role="status"></p></div>';
+   const input=box.querySelector('input'),hits=box.querySelector('#en-hits');
+   const render=()=>{
+    ++ticket;
+    box.querySelector('[role=status]').textContent='';
+    const search=!!enrollmentWords(input.value);
+    const rows=search?enrollmentSearch(a.records,input.value):a.candidates;
+    hits.innerHTML=rows.length?'<p class="sub">'+(search?'Search results':'Possible matches')+' · '+rows.length+' · Check the parent and schedule before linking.</p>'+
+     table(['Student','Parent on file','Status','Schedule',''],rows.map(c=>'<tr><td>'+safe(c.student)+' #'+safe(c.id)+'</td><td>'+safe(c.parent)+'</td><td>'+(c.active?'Active':'Inactive')+'</td><td>'+safe(c.schedule)+'</td><td>'+(a.reported&&c.active&&c.parentId?button('link-'+k+'-'+a.records.indexOf(c),'Review & link',true):'—')+'</td></tr>').join('')):search?'No matching students. Try a shorter name.':'No suggested match. Search for an existing student before starting a new draft.';
+   };
+   input.oninput=render;
+   render();
    box.scrollIntoView({block:'nearest'});
   }
  };
