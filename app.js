@@ -2,18 +2,14 @@
 const root=document.getElementById('nestoffice');
 const modules=[
 {group:'Operations',name:'Franchises',icon:'building-2',desc:'Branch details, setup and franchise accounts.',add:'Add Franchise',ops:['Add Franchise','Edit Franchise','Manage Owners','Configure Programs & Fees','Manage Branch Settings','Close or Reactivate Franchise']},
-{group:'Operations',name:'Enrollments',icon:'clipboard-list',desc:'Enrollments, renewals, transfers and withdrawals.',ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Pause or Withdraw Enrollment']},
-{group:'Operations',name:'Students',icon:'graduation-cap',desc:'Student profiles, records and learning history.',add:'Add Student',ops:['Add Student','Edit Student','Withdraw Student','Manage Student Media','Correct Learning Records','Merge Duplicate Students']},
-{group:'Operations',name:'Parents & Families',icon:'users-round',desc:'Family records, relationships and NestHome accounts.',add:'Add Parent',ops:['Add Parent','Edit Parent','Link Family Members','Manage NestHome Accounts','Merge Duplicate Families']},
 {group:'Operations',name:'Parent Follow-ups',icon:'message-square-heart',desc:'Inactive families, exit surveys and follow-up.',ops:[]},
-{group:'Operations',name:'Teachers & Staff',icon:'contact-round',desc:'Staff profiles, branch assignments and accounts.',add:'Add Teacher',ops:['Add Teacher','Edit Teacher','Assign or Transfer Teacher','Manage NestGuide Accounts','Manage Staff Records']},
-{group:'Operations',name:'Sessions & Schedules',icon:'calendar-days',desc:'Class times, capacities, calendars and holidays.',add:'Add Session',ops:['Add Session','Edit Session','Change Schedule','Manage Capacity','Manage Calendars & Holidays']},
-{group:'Operations',name:'Attendance',icon:'calendar-check',desc:'Review attendance and correct missing records.',add:'Add Attendance',ops:['Add Attendance','Edit Attendance','Correct Trial Attendance','Manage Makeup Sessions']},
+{group:'Operations',name:'Communications',icon:'messages-square',desc:'NestTalk messages and franchise updates.',ops:['Franchise messages','Trial feedback']},
 {group:'Management',name:'Curriculum',icon:'book-open',desc:'Activities, session content and learning resources.',add:'Add Content',ops:['Add Content','Edit Session Content','Manage Learning Skills','Manage Resources','Manage Curriculum Calendar']},
 {group:'Management',name:'Advertising & Sales',icon:'megaphone',desc:'Inquiries, trials, ad settings and Ads Journey.',add:'Add Inquiry',ops:['Add Inquiry','Edit Inquiry','Merge Inquiries','Correct Journey Stage','Manage Ad Settings','Manage Follow-up Rules']},
 {group:'Management',name:'Finance',icon:'wallet',desc:'Fees, payments, royalties and adjustments.',add:'Record Payment',ops:['Record Payment','Correct Payment','Manage Packages & Fees','Manage Royalties','Manage Refunds']},
+{group:'Management',name:'Training',icon:'presentation',desc:'Company training and rollout planning.',ops:['Training overview','Training materials']},
 {group:'System',name:'Applications',icon:'layout-grid',desc:'Connected applications, accounts and settings.',ops:['NestGuide','NestHub','NestHome','Ads Journey','NestOffice','AI Settings']},
-{group:'System',name:'Data Maintenance',icon:'database',desc:'Duplicate records, data corrections and imports.',ops:['Data Validation','Merge Duplicate Records','Find Missing Relationships','Import & Export','Archived Records']},
+{group:'System',name:'Data Maintenance',icon:'database',desc:'Duplicate records, data corrections and imports.',ops:['Search records','Data Validation','Merge Duplicate Records','Find Missing Relationships','Import & Export','Archived Records']},
 {group:'System',name:'Change History',icon:'history',desc:'Review administrative changes across the system.',ops:['View Audit History'] }
 ];
 const icon=n=>'<i data-lucide="'+n+'" aria-hidden="true"></i>';
@@ -167,8 +163,8 @@ const cards = [
   {key:'schedules',title:'Classroom Schedules',icon:'calendar-days',desc:'Time slots, actual classes and enrollment combinations.',repeat:'Time slot',fields:[field('start','Start time','time',true),field('end','End time','time',true),field('mwf_capacity','MWF capacity','number',true),field('tths_capacity','TThS capacity','number',true)]},
   {key:'teachers',title:'Teachers & Staff',icon:'contact',desc:'Teacher records and branch assignments.',repeat:'Teacher / staff',fields:[field('name','Name','text',true),field('position','Position','text',true),field('start_date','Start date','date')]},
   {key:'accounts',title:'Application Accounts',icon:'users-round',desc:'Staff and franchise application accounts.',repeat:'Account',fields:[field('application','Application','select',true,['NestGuide','NestHub','Ads Journey']),field('name','Account holder','text',true),field('email','Email / login identifier','text',true)]},
-  {key:'families',title:'Parents & Students',icon:'graduation-cap',desc:'Parent registration and enrollments.',repeat:'Family / enrollment',fields:[field('parent','Parent name','text',true),field('student','Student name','text',true),field('start_date','Enrollment start date','date'),field('schedule','Preferred enrollment schedule','text',true)]},
-  {key:'curriculum',title:'Curriculum & Calendar',icon:'calendar-range',desc:'Curriculum starting session, calendar and holidays.',fields:[field('starting_session','Starting curriculum session','text',true),field('calendar_start','Calendar start','date',true),field('current_session','Current curriculum session'),field('holiday_notes','Holidays / exceptions','textarea')]},
+  {key:'families',title:'Students & Families',icon:'graduation-cap',desc:'Parent registration and enrollments.',repeat:'Family / enrollment',fields:[field('parent','Parent name','text',true),field('student','Student name','text',true),field('start_date','Enrollment start date','date'),field('schedule','Preferred enrollment schedule','text',true)]},
+  {key:'curriculum',title:'Curriculum Setup',icon:'calendar-range',desc:'Branch starting session and anchor date.',fields:[field('starting_session','Starting curriculum session','text',true),field('calendar_start','Calendar start','date',true),field('current_session','Current curriculum session')]},
   {key:'advertising',title:'Facebook & Advertising',icon:'megaphone',desc:'Page details, connection and advertising configuration.',fields:[field('page_url','Facebook page URL','url',true),field('page_id','Facebook page ID','text',true),field('social_ig','Instagram'),field('social_li','LinkedIn'),field('social_tiktok','TikTok'),field('daily_budget','Daily advertising budget (PHP)','number'),field('notes','Advertising settings / notes','textarea')]},
   {key:'training',title:'Training',icon:'clipboard-check',desc:'Staff training progress and training mode.',fields:[field('admin_training','Head Office / admin training','select',true,['Not started','In progress','Complete']),field('teacher_training','Teacher training','select',true,['Not started','In progress','Complete']),field('training_mode','Training mode','checkbox'),field('notes','Training notes','textarea')]},
   {key:'validation',title:'System Validation',icon:'shield-check',desc:'Missing information and record inconsistencies.'},
@@ -213,7 +209,7 @@ function detailNotes(key){
  }[key];
  return info?'<div class="franchise-notice">'+info.map(([label,v])=>'<div><strong>'+label+'</strong> · '+safe(v??'')+'</div>').join('')+'</div>':'';
 }
-async function openExisting(record){
+async function openExisting(record,target){
  const current=session;
  const host=content.querySelector('#directory');
  const mode=content.querySelector('[data-tab="overview"][aria-current]')?'overview':'manage';
@@ -228,11 +224,13 @@ async function openExisting(record){
   if(data?.franchise?.id!==record.id)throw Error('Mismatched franchise');
   selectDraft(data.franchise);
   franchiseDashboard();
-  void loadStaff(franchiseDraft);
-  void loadAccounts(franchiseDraft);
-  void loadHomeAccounts(franchiseDraft);
-  void loadFamilies(franchiseDraft);
-  void loadSchedules(franchiseDraft);
+  const opened=franchiseDraft;
+  const requests=[loadStaff(opened),loadAccounts(opened),loadHomeAccounts(opened),loadFamilies(opened),loadSchedules(opened)];
+  if(target?.key){
+   const lock=opened.scheduleTicket;
+   await Promise.all(requests);
+   if(current===session&&opened===franchiseDraft&&opened.scheduleTicket===lock&&content.querySelector('#branch-picker'))showFoundRecord(target);
+  }
  }catch(e){
   if(!host.isConnected||session!==current)return;
   message.textContent=e.status===404?'Franchise not found.':'Could not load this franchise.';
@@ -322,7 +320,7 @@ function rosterHTML(d){
  const name=[t.first_name,t.last_name].filter(Boolean).join(' ');
  const issue=a.conflicts.includes(t);
  const account=safe(t.accountLabel);
- return '<tr><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
+ return '<tr data-record="teacher-'+t.id+'"><td><strong>'+value(name)+'</strong><div class="sub">Teacher #'+value(t.id)+'</div></td><td>'+(t.is_active?'Active':'Inactive')+'</td><td>'+value(t.phone)+'<br>'+value(t.email)+'</td><td>'+value(t.start_date)+'</td><td>'+(t.daily_pay==null||t.daily_pay===''?'—':money.format(t.daily_pay))+'</td><td>'+value(t.teacher_experience_state)+'</td><td>'+value(lastWork(t))+(issue?'<br><span class="setup-state issue">Review date</span>':'')+'</td></tr>'+
  '<tr><td colspan="7" style="padding-top:0;border-top:0"><details><summary style="cursor:pointer">Employment details · '+account+'</summary><div class="franchise-notice">Admin type ID · '+value(t.admin_type_id)+'<br>Address · '+value([t.address,t.brgy,t.city].filter(Boolean).join(', '))+'<br>Inactivation comments · '+value(t.inactivation_reason_comments)+'</div></details></td></tr>';
  }).join('')+'</tbody></table></div><p class="franchise-notice">Read only. Account checks match this branch’s NestGuide users by teacher ID.</p>';
 }
@@ -350,7 +348,7 @@ function accountsHTML(d){
  const head='<div class="franchise-top"><strong>'+safe(d.record.name)+' · NestGuide · '+accountsLabel(d)+'</strong><button class="outline" data-action="accounts-refresh">Refresh accounts</button></div>';
  if(!d.accounts?.length)return head+(d.accounts?'<p>No NestGuide accounts at this branch.</p>':'');
  return head+'<div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Account</th><th>Status</th><th>Staff record</th><th>Branch ID (account / staff)</th><th>Admin type (account / staff)</th><th>Review</th></tr></thead><tbody>'+
- d.accounts.map(({a,t,issues})=>'<tr><td><strong>'+safe(a.name)+' #'+safe(a.id)+'</strong><br>'+safe(a.email)+'</td><td>'+(a.is_active?'Active':'Inactive')+'</td><td>'+safe(t?t.first_name+' '+t.last_name:'Missing')+' #'+safe(a.teacher_id??'—')+'</td><td>'+safe(a.franchise_id)+' / '+safe(t?.franchise_id??'—')+'</td><td>'+safe(a.admin_type_id)+' / '+safe(t?.admin_type_id??'—')+'</td><td>'+(issues.length?issues.join('<br>'):a.is_active?'Linked':'—')+'</td></tr>').join('')+
+ d.accounts.map(({a,t,issues})=>'<tr data-record="user-'+safe(a.id)+'"><td><strong>'+safe(a.name)+' #'+safe(a.id)+'</strong><br>'+safe(a.email)+'</td><td>'+(a.is_active?'Active':'Inactive')+'</td><td>'+safe(t?t.first_name+' '+t.last_name:'Missing')+' #'+safe(a.teacher_id??'—')+'</td><td>'+safe(a.franchise_id)+' / '+safe(t?.franchise_id??'—')+'</td><td>'+safe(a.admin_type_id)+' / '+safe(t?.admin_type_id??'—')+'</td><td>'+(issues.length?issues.join('<br>'):a.is_active?'Linked':'—')+'</td></tr>').join('')+
  '</tbody></table></div><p>Read only. Checks active NestGuide accounts at this branch. See Teachers & Staff for missing accounts.</p>';
 }
 function familyParentName(p){
@@ -421,12 +419,12 @@ function familyView(d){
   const c=f.slots.get(k).get(day);
   return '<td>'+(c?(c.count>c.limit?'<strong style="color:#ac2525">Over '+c.count+'/'+c.limit+'</strong>':c.count+'/'+c.limit):'—')+'</td>';
  }).join('')+'</tr>'));
- const children=kids=>kids.length?table(['Student','Status','Session','Enrolled','Start'],kids.map(({child:c,r})=>'<tr>'+[(c.name||c.preferred_name||'Student')+' #'+c.id,c.is_active?'Active':'Inactive',r?'#'+r.id+' · '+(Array.isArray(r.scheduled_days)?r.scheduled_days:[]).join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot+(r.is_active?'':' (inactive)'):c.session_enrolled?'Unmatched #'+c.session_enrolled:'Unassigned',c.enrolled_date||'—',c.start_date||'—'].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>')):'<p>No children at this branch.</p>';
+ const children=kids=>kids.length?table(['Student','Status','Session','Enrolled','Start'],kids.map(({child:c,r})=>'<tr data-record="student-'+c.id+'">'+[(c.name||c.preferred_name||'Student')+' #'+c.id,c.is_active?'Active':'Inactive',r?'#'+r.id+' · '+(Array.isArray(r.scheduled_days)?r.scheduled_days:[]).join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot+(r.is_active?'':' (inactive)'):c.session_enrolled?'Unmatched #'+c.session_enrolled:'Unassigned',c.enrolled_date||'—',c.start_date||'—'].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>')):'<p>No children at this branch.</p>';
  const contact=(label,...fields)=>fields.some(Boolean)?'<div>'+label+' · '+fields.filter(Boolean).map(safe).join(' · ')+'</div>':'';
  return top+'<p>'+f.parents+' active parents · '+(f.groups.length-f.parents)+' inactive parents · '+(f.total-f.active)+' inactive students</p>'+checks('Needs correction',f.errors,true)+checks('Reminders',f.warnings,false)+
  '<h3>Daily occupancy</h3><p>Active enrollments / classroom limit. Unmatched days are excluded. This shows scheduled seats, not attendance.</p>'+(f.slots.size?grid:'No active classrooms.')+
  '<h3>Families · '+f.groups.length+'</h3>'+(f.orphans.length?'<h4>Unmatched parent records</h4>'+children(f.orphans):'')+
- f.groups.map(({p,kids})=>'<details style="border-bottom:1px solid #ddd;padding:9px 0"><summary style="cursor:pointer"><strong>'+safe(p.full_name||[p.first_name,p.last_name].filter(Boolean).join(' ')||'Parent')+' #'+p.id+'</strong> · '+(p.is_active?'Active':'Inactive')+' · '+(kids.map(x=>safe(x.child.name||'#'+x.child.id)+(x.child.is_active?'':' (inactive)')).join(', ')||'No children')+'</summary>'+
+ f.groups.map(({p,kids})=>'<details data-record="parent-'+p.id+'" style="border-bottom:1px solid #ddd;padding:9px 0"><summary style="cursor:pointer"><strong>'+safe(p.full_name||[p.first_name,p.last_name].filter(Boolean).join(' ')||'Parent')+' #'+p.id+'</strong> · '+(p.is_active?'Active':'Inactive')+' · '+(kids.map(x=>safe(x.child.name||'#'+x.child.id)+(x.child.is_active?'':' (inactive)')).join(', ')||'No children')+'</summary>'+
  contact('Primary',p.phone,p.email)+contact('Second parent',p.second_parent_full_name,p.second_parent_relationship,p.second_parent_phone_number,p.second_parent_email_address)+[1,2].map(i=>contact('Emergency '+i,p['emergency_contact_'+i+'_name'],p['emergency_contact_'+i+'_relationship'],p['emergency_contact_'+i+'_phone_number'])).join('')+children(kids)+'</details>').join('')+'<p>Read only · Parent and student records</p>';
 }
 async function loadFamilies(d){
@@ -482,7 +480,7 @@ function homeHTML(d){
   return Number.isNaN(t.getTime())?'—':t.toLocaleDateString('en-GB',{timeZone:'Asia/Manila',day:'numeric',month:'short',year:'numeric'});
  };
  return head+'<p>Missing logins are rollout reminders for active parents with active children.</p><div class="franchise-list" style="overflow:auto"><table><thead><tr><th>Parent</th><th>Active children</th><th>NestHome login</th><th>Last login</th><th>Password change</th><th>Review</th></tr></thead><tbody>'+
- d.home.rows.map(r=>(r.list.length?r.list:[null]).map(a=>'<tr>'+[r.name,r.children.join(', ')||'—',a?(a.user_id||'#'+a.id)+(a.is_active?' · Active':' · Inactive'):'Missing',date(a?.last_login_at),a?.must_change_password===true?'Required':a?.must_change_password===false?'No':'—',r.issues.join(' · ')||(r.missing?'Reminder':'Linked')].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>').join('')).join('')+'</tbody></table></div>';
+ d.home.rows.map(r=>(r.list.length?r.list:[null]).map(a=>'<tr data-record="parent_user-'+safe(a?.id)+'">'+[r.name,r.children.join(', ')||'—',a?(a.user_id||'#'+a.id)+(a.is_active?' · Active':' · Inactive'):'Missing',date(a?.last_login_at),a?.must_change_password===true?'Required':a?.must_change_password===false?'No':'—',r.issues.join(' · ')||(r.missing?'Reminder':'Linked')].map(x=>'<td>'+safe(x)+'</td>').join('')+'</tr>').join('')).join('')+'</tbody></table></div>';
 }
 async function loadHomeAccounts(d){
  const current=session, ticket=Symbol();
@@ -721,6 +719,41 @@ function franchiseTop(title,active) {
   setPage('Franchises');crumb.textContent=title;
   return '<div class="franchise-top"><div><h1>'+safe(title)+'</h1></div><button class="back" data-page="Dashboard">← Dashboard</button></div>'+franchiseTabs(active);
 }
+const branchTools=[
+ {key:'enroll',title:'Enrollments',icon:'clipboard-list',desc:'Register students, review trials and manage enrollment.'},
+ {key:'attendance',title:'Attendance',icon:'calendar-check',desc:'Review attendance and correct records.',pending:true},
+ {key:'makeups',title:'Makeup Sessions',icon:'calendar-plus',desc:'Book and manage makeup visits.',pending:true},
+ {key:'calendar',title:'Calendar',icon:'calendar-days',desc:'Teaching dates, holidays and closures.',fields:[field('holiday_notes','Holidays and closures · draft notes','textarea')]},
+ {key:'usage',title:'Application Usage',icon:'activity',desc:'Teacher and franchisee activity.',pending:true}
+];
+const branchGroups=[
+ ['Franchise Setup',['information','owners','location','programs','financial','advertising']],
+ ['Operations',['enroll','families','teachers','schedules','attendance','makeups','calendar']],
+ ['Applications',['accounts','usage']],
+ ['Onboarding',['curriculum','training','validation','activation']]
+];
+function branchBack(){
+ return '<button class="back" data-action="franchise-back">← '+safe(franchiseDraft.record?.name||'Franchise dashboard')+'</button>';
+}
+function branchPicker(id){
+ return '<select aria-label="Switch franchise" class="franchise-filter" style="max-width:100%;width:100%;margin:4px 0" id="branch-picker">'+directory.map(r=>pfOption(r.id,r.name+(r.training_mode?' · Training':''),id)).join('')+'</select>';
+}
+function switchBranch(record,target){
+ if(!record)return;
+ content.innerHTML=franchiseTop('Manage Franchise','manage')+'<section id="directory"></section>';
+ void openExisting(record,target);
+}
+content.addEventListener('change',e=>{
+ if(e.target.id==='branch-picker'&&ensureSession())switchBranch(directory.find(r=>r.id===Number(e.target.value)));
+});
+function branchTool(key){
+ const tool=branchTools.find(t=>t.key===key);
+ if(!tool||!franchiseDraft)return;
+ if(key==='enroll'&&franchiseDraft.id!==null){enrollmentMenu();return;}
+ if(key==='calendar'){openFranchiseCard(key);return;}
+ setPage('Franchises');crumb.textContent=tool.title;
+ content.innerHTML=branchBack()+'<h1>'+tool.title+'</h1><p class="note">'+(franchiseDraft.id===null?'Create the franchise record first.':'This feature is not connected yet.')+'</p>';
+}
 function franchiseDashboard(record=null,notice='') {
   if(!franchiseDraft || (record&&franchiseDraft.id!==record.id)) franchiseDraft=newFranchiseDraft(record);
   const existing=franchiseDraft.id!==null;
@@ -733,13 +766,13 @@ function franchiseDashboard(record=null,notice='') {
   const title=existing?'Manage Franchise':'Add Franchise';
   content.innerHTML=franchiseTop(title,existing?'manage':'add')+
     '<div class="franchise-summary">'+
-      '<div><div class="metric-label">Franchise</div><div class="metric-value">'+safe(info.name||'New franchise draft')+'</div><div class="sub">'+(existing?'Franchise ID: '+safe(franchiseDraft.id):'New record not created')+'</div></div>'+
+      '<div><div class="metric-label">Franchise</div>'+(existing?branchPicker(franchiseDraft.id):'<div class="metric-value">'+safe(info.name||'New franchise draft')+'</div>')+'<div class="sub">'+(existing?'Franchise ID: '+safe(franchiseDraft.id):'New record not created')+'</div></div>'+
       '<div><div class="metric-label">Business status</div><div class="metric-value">'+safe(info.status||'Not set')+'</div><div class="sub">Independent of onboarding</div></div>'+
       '<div><div class="metric-label">Software onboarding</div><div class="metric-value">'+(franchiseDraft.record?.is_onboarded===true?'Onboarded':'Not onboarded')+'</div><div class="sub">Training mode: '+((training.training_mode??franchiseDraft.record?.training_mode)===true?'On':'Off')+'</div></div>'+
-      '<div><div class="metric-label">Draft completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Draft completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
+      '<div><div class="metric-label">Setup completion</div><div class="metric-value">'+progress+'%</div><div class="progress-track" role="progressbar" aria-label="Setup completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress+'"><div class="progress-fill" style="width:'+progress+'%"></div></div><div class="sub">'+outstanding+' outstanding · '+issues+' with issues</div></div>'+
     '</div>'+
     '<div class="franchise-legend">'+['complete','partial','unstarted','issue'].map(stateChip).join('')+'</div>'+
-    '<div class="setup-grid">'+cards.map(c=>'<button type="button" class="setup-card" data-action="franchise-card" data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?'NestGuide · '+accountsLabel(franchiseDraft)+'<br>'+homeLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+stateChip(sectionStatus(c))+icon('chevron-right')+'</div></button>').join('')+'</div>'+
+    branchGroups.map(([title,keys])=>'<h2 style="font-size:15px;margin:16px 0 8px">'+title+'</h2><div class="setup-grid">'+keys.map(key=>[...cards,...branchTools].find(c=>c.key===key)).map(c=>'<button type="button" class="setup-card" data-action="'+(branchTools.includes(c)?'branch-tool':'franchise-card')+'"  data-card="'+c.key+'"><div class="tilehead"><div class="tileicon">'+icon(c.icon)+'</div><span class="tiletitle">'+c.title+'</span></div><div class="setup-desc">'+(c.key==='families'&&existing?familyLabel(franchiseDraft):c.key==='accounts'&&existing?'NestGuide · '+accountsLabel(franchiseDraft)+'<br>'+homeLabel(franchiseDraft):c.key==='teachers'&&existing?staffLabel(franchiseDraft):c.key==='schedules'&&existing?sessionLabel(franchiseDraft):c.desc)+'</div><div class="setup-foot">'+(branchTools.includes(c)?'<span class="sub">'+(c.pending?'Not connected':c.key==='calendar'?'Draft notes':'Open')+'</span>':stateChip(sectionStatus(c)))+icon('chevron-right')+'</div></button>').join('')+'</div>').join('')+
     '<div role="status" class="franchise-notice '+(notice?'saved':'')+'">'+safe(notice||'Card progress reflects available fields only. Edits stay in this session. Related records and validation are pending.')+'</div>';
   icons();
 }
@@ -819,17 +852,17 @@ function schedulePreview(rows) {
 }
 function editorHeader(card) {
   setPage('Franchises');crumb.textContent=card.title;
-  return '<button class="back" data-action="franchise-back">← Franchise dashboard</button><div class="franchise-top"><div><h1>'+safe(card.title)+'</h1><p class="sub">'+safe(card.desc)+'</p></div>'+stateChip(sectionStatus(card))+'</div>';
+  return branchBack()+'<div class="franchise-top"><div><h1>'+safe(card.title)+'</h1><p class="sub">'+safe(card.desc)+'</p></div>'+stateChip(sectionStatus(card))+'</div>';
 }
 function openFranchiseCard(key,working) {
-  const card=cards.find(c=>c.key===key);
+  const card=[...cards,...branchTools].find(c=>c.key===key);
   if(!card || !franchiseDraft) return;
   if(key==='schedules'&&franchiseDraft.id!==null){
     content.innerHTML=editorHeader(card)+'<section id="session-directory">'+sessionView(franchiseDraft)+'</section>';
     drawPlan();void classroomEditor(franchiseDraft);icons();return;
   }
   if(key==='families'&&franchiseDraft.id!==null){
-    content.innerHTML=editorHeader(card)+'<section id="families-roster">'+familyView(franchiseDraft)+'</section>';
+    content.innerHTML=editorHeader(card)+'<div class="entry-row" style="margin-bottom:10px"><button class="outline" data-op="Withdraw Student" data-module="Students">Withdraw Student</button></div><section id="families-roster">'+familyView(franchiseDraft)+'</section>';
     icons();return;
   }
   if(key==='accounts'&&franchiseDraft.id!==null){
@@ -860,6 +893,7 @@ function openFranchiseCard(key,working) {
 }
 function franchiseAction(button) {
   const action=button.dataset.action;
+  if(action==='branch-tool'){branchTool(button.dataset.card);return true;}
   if(action==='sessions-refresh'){void loadSchedules(franchiseDraft);return true;}
   if(action==='families-refresh'){void loadFamilies(franchiseDraft);return true;}
   if(action==='home-refresh'){void loadHomeAccounts(franchiseDraft);return true;}
@@ -896,7 +930,7 @@ content.addEventListener('submit',event=>{
   if(!key)return;
   event.preventDefault();
   if(!ensureSession()||!franchiseDraft)return;
-  const card=cards.find(c=>c.key===key);
+  const card=[...cards,...branchTools].find(c=>c.key===key);
   if(!card?.fields)return;
   franchiseDraft.sections[key]=readFranchiseForm(card);
   franchiseDraft.saved.add(key);
@@ -1045,12 +1079,13 @@ function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'lis
 
 /* Confirmed student withdrawals. The Xano task creates follow-up cases separately. */
 async function openStudentWithdrawal(){
- setPage('Students');crumb.textContent='Withdraw Student';
- content.innerHTML='<button class="back" data-page="Students">← Students</button><div class="heading"><div><h1>Withdraw Student</h1><p class="sub">Record a confirmed departure. Temporary absences should not be recorded here.</p></div></div><section class="franchise-form" id="withdraw-workspace"><p role="status">Loading franchises…</p></section>';
+ if(!franchiseDraft?.record)return franchiseList('manage');
+ const selectedBranch=franchiseDraft.record;
+ setPage('Franchises');crumb.textContent='Withdraw Student';
+ content.innerHTML=branchBack()+'<div class="heading"><div><h1>Withdraw Student</h1><p class="sub">Record a confirmed departure. Temporary absences should not be recorded here.</p></div></div><section class="franchise-form" id="withdraw-workspace"><p role="status">Loading franchises…</p></section>';
  const host=content.querySelector('#withdraw-workspace'),current=session;icons();
  try{
-  const branches=await pfBranches(host,current);if(!pfLive(host,current))return;
-  host.innerHTML='<form id="withdraw-form"><div class="form-fields"><label class="field">Franchise<select name="franchise_id" required>'+pfOption('','Select franchise','')+branches.map(b=>pfOption(b.id,b.name,'')).join('')+'</select></label><label class="field">Student<select name="student_id" required disabled><option value="">Select franchise first</option></select></label><label class="field wide">Reason for withdrawal<textarea name="withdrawal_reason" required maxlength="4000" placeholder="Record the reason reported by the family."></textarea></label></div><div id="withdraw-student-info" class="franchise-notice" hidden></div><div class="form-actions"><button class="primary" type="submit" disabled>Preview withdrawal</button></div></form><div id="withdraw-result" role="status" style="margin-top:14px"></div>';
+  host.innerHTML='<form id="withdraw-form"><div class="form-fields"><label class="field">Franchise<input name="franchise_id" type="hidden" value="'+selectedBranch.id+'"><strong>'+safe(selectedBranch.name)+'</strong></label><label class="field">Student<select name="student_id" required disabled><option value="">Select franchise first</option></select></label><label class="field wide">Reason for withdrawal<textarea name="withdrawal_reason" required maxlength="4000" placeholder="Record the reason reported by the family."></textarea></label></div><div id="withdraw-student-info" class="franchise-notice" hidden></div><div class="form-actions"><button class="primary" type="submit" disabled>Preview withdrawal</button></div></form><div id="withdraw-result" role="status" style="margin-top:14px"></div>';
   const form=host.querySelector('form'),branch=form.elements.franchise_id,student=form.elements.student_id,reason=form.elements.withdrawal_reason,preview=form.querySelector('button[type=submit]'),info=host.querySelector('#withdraw-student-info'),result=host.querySelector('#withdraw-result');
   let students=[],parents=[],generation=0,revision=0,committing=false;
   const currentStudent=()=>students.find(x=>String(x.id)===student.value);
@@ -1059,7 +1094,7 @@ async function openStudentWithdrawal(){
   function choose(){
    invalidate();const child=currentStudent(),p=parents.find(x=>x.id===child?.parent_id);
    info.hidden=!child;
-   if(child){info.replaceChildren();info.innerHTML=pfPair('Student',child.name||child.preferred_name||'Student #'+child.id)+pfPair('Parent',p?.full_name||'Parent #'+child.parent_id)+pfPair('Franchise',pfBranchName(child.franchise_id));}
+   if(child){info.replaceChildren();info.innerHTML=pfPair('Student',child.name||child.preferred_name||'Student #'+child.id)+pfPair('Parent',p?.full_name||'Parent #'+child.parent_id)+pfPair('Franchise',selectedBranch.name);}
   }
   async function load(){
    const ticket=++generation;students=[];parents=[];student.disabled=true;student.innerHTML=pfOption('','Loading students…','');info.hidden=true;invalidate();
@@ -1072,7 +1107,7 @@ async function openStudentWithdrawal(){
     student.innerHTML=pfOption('',students.length?'Select active student':'No active students','')+students.map(x=>pfOption(x.id,(x.name||x.preferred_name||'Student')+' #'+x.id,'')).join('');student.disabled=!students.length;refreshButton();
    }catch(e){if(ticket===generation&&pfLive(host,current)){student.innerHTML=pfOption('','Unable to load students','');result.textContent=pfError(e)}}
   }
-  branch.onchange=load;student.onchange=choose;reason.oninput=invalidate;
+  student.onchange=choose;reason.oninput=invalidate;void load();
   form.onsubmit=async e=>{
    e.preventDefault();if(committing||!form.reportValidity())return;
    const child=currentStudent();if(!child)return;
@@ -1095,7 +1130,7 @@ async function openStudentWithdrawal(){
       const out=await pfPost('no_student_withdraw',{...data,apply:true});
       if(!pfLive(host,current))return;
       if(out.apply!==true||out.student_withdrawn!==true||Number(out.student_id)!==child.id)throw Error('Withdrawal not confirmed');
-      const draft=drafts.get(Number(out.franchise_id));if(draft){draft.families=null;draft.home=null}
+      const draft=drafts.get(selectedBranch.id);if(draft){void loadFamilies(draft);void loadHomeAccounts(draft);}
       host.innerHTML='<div class="franchise-notice saved" role="status"><strong>Withdrawal recorded.</strong><p>'+safe(child.name||child.preferred_name||'Student #'+child.id)+' is now inactive.</p><p>'+(out.followup_queued?'Parent follow-up queued. The scheduled task will create the case in Parent Follow-ups.':'The parent remains active. No family exit survey is queued.')+'</p></div><div class="form-actions"><button class="primary" data-op="Withdraw Student" data-module="Students">Record another withdrawal</button><button class="outline" data-page="Parent Follow-ups">Parent Follow-ups</button></div>';
       icons();
      }catch(err){
@@ -1115,15 +1150,53 @@ function tile(m){return '<div class="tile"><div class="tilehead"><div class="til
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function enrollmentMenu(){
- const m=modules.find(x=>x.name==='Enrollments');
+ if(!franchiseDraft?.record)return franchiseList('manage');
+ const m={ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Withdraw Student']};
  const symbols=['clipboard-list','pencil','refresh-cw','calendar-days','arrow-right-left','circle-pause'];
- setPage(m.name);
- content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><h1>Enrollments</h1></div>'+
+ setPage('Franchises');crumb.textContent='Enrollments';
+ content.innerHTML=branchBack()+'<div class="heading"><h1>Enrollments · '+safe(franchiseDraft.record.name)+'</h1></div>'+
  '<div class="setup-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));max-width:1140px">'+m.ops.map((op,i)=>
  '<button type="button" class="setup-card" style="min-height:0;padding:14px" data-module="Enrollments" data-op="'+safe(op)+'"><span class="tilehead"><span class="tileicon">'+icon(symbols[i])+'</span><span class="tiletitle">'+safe(op)+'</span><span style="margin-left:auto;color:var(--accent)">'+icon('chevron-right')+'</span></span></button>').join('')+'</div>';
  icons();
 }
-function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
+async function recordSearch(){
+ setPage('Data Maintenance');crumb.textContent='Search records';
+ const types={student:['Students','families'],parent:['Parents','families'],teacher:['Teachers & staff','teachers'],franchise:['Franchises',''],user:['NestGuide accounts','accounts'],parent_user:['NestHome accounts','accounts']};
+ content.innerHTML='<button class="back" data-page="Data Maintenance">← Data Maintenance</button><div class="heading"><h1>Search records</h1></div><form class="franchise-form" id="find-record"><div class="form-fields"><label class="field">Across all franchises<select name="category">'+Object.entries(types).map(([key,[label]])=>pfOption(key,label)).join('')+'</select></label><label class="field">Name, login or record ID<input name="search" required maxlength="100" autocomplete="off"></label></div><div class="form-actions"><button class="primary">Search</button></div></form><section id="record-results" style="margin-top:12px" role="status"></section>';
+ const form=content.querySelector('#find-record'),results=content.querySelector('#record-results'),current=session;
+ let serial=0;
+ form.oninput=()=>{serial++;results.replaceChildren();};
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const search=form.elements.search.value.trim(),category=form.elements.category.value,n=++serial;
+  if(search.length<2&&!/^\d+$/.test(search)){results.textContent='Use at least two letters or a record ID.';return;}
+  results.textContent='Searching…';
+  try{
+   const [r,d]=await Promise.all([requestAPI('no_record_search',{method:'POST',data:{category,search}}),requestAPI('no_franchise_list')]);
+   if(!pfLive(results,current)||n!==serial)return;
+   if(!Array.isArray(r.matches)||!Array.isArray(d.franchises))throw Error();
+   const branches=d.franchises.slice().sort((a,b)=>a.name.localeCompare(b.name));
+   results.textContent=!r.matches.length?'No matching records.':r.matches.length>50?'Showing the first 50 results. Refine your search to see others.':'';
+   for(const record of r.matches.slice(0,50)){
+    const branch=branches.find(b=>b.id===record.franchise_id);
+    const btn=document.createElement('button');btn.className='op';btn.disabled=!branch;
+    btn.textContent=record.name+' #'+record.id+' · '+(branch?branch.name+' →':'No matching franchise');
+    btn.onclick=()=>{if(!pfLive(results,current)||n!==serial)return;directory=branches;switchBranch(branch,{key:types[category][1],category,id:record.id});};
+    results.append(btn);
+   }
+  }catch(err){if(pfLive(results,current)&&n===serial)results.textContent='Search unavailable. Check the no_record_search endpoint and retry.';}
+ };
+}
+function showFoundRecord(target){
+ if(!target.key)return;
+ openFranchiseCard(target.key);
+ const row=content.querySelector('[data-record="'+target.category+'-'+Number(target.id)+'"]');
+ if(!row){content.insertAdjacentHTML('afterbegin','<p class="franchise-notice">Record unavailable in this branch view. Refresh the records and check the assignment.</p>');return;}
+ const details=row.closest('details');if(details)details.open=true;
+ row.style.background='var(--soft)';row.style.outline='2px solid var(--accent)';
+ row.scrollIntoView({block:'center'});
+}
+function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div>'+(name==='Data Maintenance'?'':'<div class="note">API integration pending. No live records are loaded.</div>');icons()}
 function enrollmentWords(value){
  return String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
@@ -1293,23 +1366,19 @@ async function enrollmentStart(){
   }finally{if(b.isConnected)b.disabled=false;}
  }
 
- setPage('Enrollments');crumb.textContent='Add Enrollment';
- content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start">Loading franchises…</section>';
+ if(!franchiseDraft?.record)return franchiseList('manage');
+ const branch=franchiseDraft.record;
+ setPage('Franchises');crumb.textContent='Add Enrollment';
+ content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment · '+safe(branch.name)+'</h1></div><section id="enroll-start">Loading franchises…</section>';
  const host=content.querySelector('#enroll-start'),current=session;
  const live=()=>host.isConnected&&session===current&&ensureSession();
  const button=(key,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'outline')+'" data-en="'+key+'">'+label+'</button>';
  const table=(heads,body)=>'<div class="franchise-list" style="overflow:auto"><table><thead><tr>'+heads.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
  const date=t=>new Date(Number(t)).toLocaleString('en-GB',{timeZone:'Asia/Manila',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true});
- let branches,branch,days=3,items=[],ticket=0,source=null;
- try{
-  const data=await requestAPI('no_franchise_list');
-  if(!live())return;
-  branches=data.franchises.filter(b=>Number.isInteger(b.id)&&b.status!=='closed').sort((a,b)=>a.name.localeCompare(b.name));
- }catch(e){if(live()){host.innerHTML='Could not load branches. '+button('retry','Retry');host.querySelector('button').onclick=enrollmentStart;}return;}
+ let days=3,items=[],ticket=0,source=null;
  function list(){
   source=null;
-  host.innerHTML='<div class="franchise-form" style="max-width:none"><div class="form-fields" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));max-width:740px"><label class="field">Franchise<select id="en-branch">'+pfOption('','Select franchise')+branches.map(b=>pfOption(b.id,b.name+(b.training_mode?' · Training':''),branch?.id)).join('')+'</select></label><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div></div><div id="en-results" style="margin-top:12px"></div>';
-  host.querySelector('#en-branch').onchange=e=>{branch=branches.find(b=>b.id===Number(e.target.value));refresh();};
+  host.innerHTML='<div class="franchise-form" style="max-width:none"><div class="form-fields" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));max-width:740px"><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div></div><div id="en-results" style="margin-top:12px"></div>';
   host.querySelector('#en-days').onchange=e=>{days=Number(e.target.value);refresh();};
   refresh();
  }
@@ -1529,7 +1598,7 @@ async function enrollmentStart(){
  };
  list();
 }
-function operation(op,m){if(m==='Enrollments'&&op==='Add Enrollment'){void enrollmentStart();return;}if(op==='Withdraw Student'&&m==='Students'){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+function operation(op,m){if(m==='Data Maintenance'&&op==='Search records'){recordSearch();return;}if(m==='Enrollments'&&op==='Add Enrollment'){void enrollmentStart();return;}if(op==='Withdraw Student'&&(m==='Students'||m==='Enrollments')){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m==='Enrollments'?'Franchises':m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
 root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(pfAction(b))return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
