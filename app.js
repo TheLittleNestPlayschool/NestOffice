@@ -51,7 +51,134 @@ const loginButton = loginForm.querySelector('button');
 const loginError = loginForm.querySelector('.auth-error');
 shell.hidden = true;
 
+const usage=(()=>{
+let context={},pending='';
+const ENDPOINT=API_BASE+'/no_usage_session';
+const IDLE_MS=60000,CHECKPOINT_MS=30000,MAX_EVENTS=240,MAX_BODY=58000;
+let current=null,timer=null;
+const now=()=>Date.now();
+const uuid=()=>crypto.randomUUID();
+function tick(s,t=now()){
+ if(!s||s.data.is_complete)return;
+ t=Math.max(t,s.lastTick);
+ if(s.visible)s.data.active_duration_ms+=Math.max(0,Math.min(t,s.lastInput+IDLE_MS)-s.lastTick);
+ s.lastTick=t;
+ s.data.total_duration_ms=Math.max(0,t-s.data.started_at);
+ s.data.active_duration_ms=Math.min(s.data.active_duration_ms,s.data.total_duration_ms);
+}
+function append(s,name,details={}){
+ const t=Math.max(now(),s.data.last_event_at);
+ tick(s,t);
+ s.data.events.push({event:name,timestamp:t,active_ms:s.data.active_duration_ms,...context,...details});
+ s.data.event_count=s.data.events.length;
+ s.data.last_event_at=t;
+}
+function safeDetails(details){
+ const clean={};
+ for(const k of ['page','tab','folder','kind','filter','operation','reason','outcome']){
+  if(typeof details[k]==='string'&&/^[a-zA-Z0-9_ &-]{1,64}$/.test(details[k]))clean[k]=details[k];
+ }
+ if(Number.isInteger(details.status)&&details.status>=100&&details.status<=599)clean.status=details.status;
+ return clean;
+}
+function payload(s){
+ tick(s);
+ s.data.viewport_width=window.innerWidth;
+ s.data.viewport_height=window.innerHeight;
+ return JSON.stringify({session_uuid:s.data.session_uuid,snapshot:s.data});
+}
+function transmit(s,body,keepalive=false){
+ return fetch(ENDPOINT,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+s.token},body,keepalive:keepalive&&new Blob([body]).size<=MAX_BODY,cache:'no-store',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(12000):undefined}).then(async response=>{
+  if(!response.ok)throw new Error('HTTP '+response.status);
+  const data=await response.json();
+  if(data?.success!==true)throw new Error('Unconfirmed save');
+ }).catch(()=>{if(!s.warned){s.warned=true;console.warn('NestOffice usage checkpoint unavailable')}});
+}
+function drain(s){
+ if(s.sending||!s.pending)return;
+ const next=s.pending;s.pending=null;
+ s.sending=true;
+ transmit(s,next.body,next.final).finally(()=>{s.sending=false;drain(s)});
+}
+function checkpoint(s=current,{final=false,unloading=false}={}){
+ if(!s)return;
+ const body=payload(s);
+ // Regular checkpoints serialize; only the newest pending snapshot is needed.
+ if(unloading){s.pending=null;void transmit(s,body,true);return}
+ s.pending={body,final};drain(s);
+}
+function finish(reason,unloading=false){
+ if(reason!=="event_limit")leave();
+ const s=current;if(!s)return;
+ append(s,'session_end',{reason});
+ s.data.ended_at=s.data.last_event_at;s.data.end_reason=reason;s.data.is_complete=true;
+ clearInterval(timer);timer=null;current=null;
+ checkpoint(s,{final:true,unloading});
+}
+function startUsage(token,reason='app_open'){
+ if(!token||current?.token===token)return;
+ if(current)finish('account_change');
+ const t=now(),ua=navigator.userAgent||'';
+ const tablet=/iPad|Tablet|Android(?!.*Mobile)/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const mobile=!tablet&&/Mobile|Android|iPhone|iPod/i.test(ua);
+ const device=tablet?'tablet':mobile?'mobile':'desktop';
+ const platform=/Android/i.test(ua)?'Android':/iPhone|iPad|iPod/i.test(ua)||tablet&&navigator.platform==='MacIntel'?'iOS':/Windows/i.test(ua)?'Windows':/Mac/i.test(ua)?'macOS':/Linux/i.test(ua)?'Linux':'other';
+ const browser=/Edg|EdgiOS|EdgA/i.test(ua)?'Edge':/Firefox|FxiOS/i.test(ua)?'Firefox':/Chrome|CriOS/i.test(ua)?'Chrome':/Safari/i.test(ua)?'Safari':'other';
+ try{
+  current={token,lastTick:t,lastInput:t,visible:!document.hidden,pending:null,sending:false,data:{session_uuid:uuid(),schema_version:1,started_at:t,ended_at:null,last_event_at:t,total_duration_ms:0,active_duration_ms:0,event_count:0,end_reason:'',is_complete:false,app_version:'1',device_type:device,platform,browser,screen_width:screen.width,screen_height:screen.height,viewport_width:window.innerWidth,viewport_height:window.innerHeight,language:navigator.language||'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'',online_at_start:navigator.onLine,session_context:{entry_reason:reason},events:[]}};
+  append(current,'session_start',{reason});checkpoint();
+  timer=setInterval(()=>{if(current&&!document.hidden&&now()-current.lastInput<120000)checkpoint()},CHECKPOINT_MS);
+ }catch{current=null;}
+}
+function usageEvent(name,details={}){
+ if(!current||typeof name!=='string'||!/^[a-z0-9_]{1,64}$/.test(name))return;
+ if(current.data.events.length>=MAX_EVENTS-1){const token=current.token;finish('event_limit');startUsage(token,'event_limit')}
+ if(current)append(current,name,safeDetails(details));
+}
+function endUsage(reason='logout'){finish(reason)}
+function activity(){if(!current)return;tick(current);current.lastInput=now()}
+for(const name of ['pointerdown','keydown','scroll','touchstart'])window.addEventListener(name,activity,{passive:true,capture:true});
+document.addEventListener('visibilitychange',()=>{
+ if(!current)return;tick(current);current.visible=!document.hidden;if(current.visible)current.lastInput=now();
+ usageEvent(current.visible?'app_foreground':'app_background');checkpoint();
+});
+window.addEventListener('pagehide',e=>{if(e.persisted)checkpoint(current,{unloading:true});else finish('page_exit',true)});
+window.addEventListener('pageshow',e=>{if(e.persisted&&current){tick(current);current.visible=!document.hidden;current.lastInput=now()}});
+window.addEventListener('online',()=>checkpoint());
+
+function leave(){
+ if(pending)usageEvent('operation_abandoned',{operation:pending});
+ pending='';
+}
+function view(page,id=null){
+ if(!current||context.page===page&&context.franchise_id===id)return;
+ leave();
+ context={page,franchise_id:Number.isInteger(id)?id:null};
+ usageEvent('screen_open');
+ if(page==='Enrollment draft'||page==='Withdraw Student'){
+  pending=page;usageEvent('operation_started',{operation:page});
+ }
+}
+function done(operation){
+ if(operation===pending||operation==='Link existing student')pending='';
+ usageEvent('operation_completed',{operation});
+}
+function api(path){
+ const owner=session,operation=path.split('?')[0],origin=context;
+ if(!current||!/^no_[a-z_0-9]+$/.test(operation))return ()=>{};
+ usageEvent('api_started',{operation});
+ return (event,status)=>{
+  if(owner!==session||!current)return;
+  const active=context;context=origin;
+  try{usageEvent(event,{operation,status})}finally{context=active}
+ };
+}
+window.addEventListener('error',()=>usageEvent('script_error'));
+window.addEventListener('unhandledrejection',()=>usageEvent('promise_error'));
+return {start(token){context={};pending='';startUsage(token,'login')},end:endUsage,view,done,api,event:usageEvent};
+})();
 function showLogin(message='') {
+  usage.end(message?'session_expired':'logout');
   clearTimeout(expiryTimer);
   expiryTimer = null;
   session = null;
@@ -85,6 +212,7 @@ async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
     headers.Authorization = 'Bearer ' + session.token;
   }
   if (data !== undefined) headers['Content-Type'] = 'application/json';
+  const report=usage.api(path);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -93,14 +221,19 @@ async function requestAPI(path, {method='GET', data, authenticated=true}={}) {
       body: data === undefined ? undefined : JSON.stringify(data)
     });
     if (!response.ok) {
+      if(response.status===401)report("api_failed",401);
       if (authenticated && response.status === 401) showLogin('Please sign in again.');
       const error = new Error('API request failed');
       error.status = response.status;
       try {const body=await response.json();if(typeof body?.message==='string')error.detail=body.message;}catch(_){}
       throw error;
     }
-    if(path.startsWith('no_franchise_get?'))return parseDetail(await response.text());
-    return await response.json();
+    const result=path.startsWith('no_franchise_get?')?parseDetail(await response.text()):await response.json();
+    report(result?.success===false?'api_failed':'api_returned',response.status);
+    return result;
+  } catch(error){
+    if(error.status!==401)report('api_failed',error.status);
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
@@ -115,7 +248,8 @@ function showDashboard(result) {
   shell.hidden = false;
   profile.innerHTML = '<span class="avatar"><i data-lucide="user-round" aria-hidden="true"></i></span><span class="profile-name"></span><button type="button" class="signout" data-action="signout"><i data-lucide="log-out" aria-hidden="true"></i>Sign out</button>';
   profile.querySelector('.profile-name').textContent = String(session.user.name || session.user.email || 'Head Office');
-  status.textContent = 'Signed in · Modules pending';
+  status.textContent = 'Signed in';
+  usage.start(session.token);
   dashboard();
 }
 
@@ -638,7 +772,7 @@ function drawPlan(){
    if(data.franchise?.id!==d.id||!Array.isArray(p?.issues)||!Array.isArray(p.rows)||p.rows.length!==p.missing||!p.signature)throw Error();
    if(p.issues.length){box.textContent=p.issues.join(' · ');return;}
    if(previous){
-    if(p.write&&p.signature===previous.signature){await loadSchedules(d);if(d===franchiseDraft&&current===session&&content.querySelector('#generation-plan'))content.querySelector('#generation-plan').insertAdjacentHTML('afterbegin','<p role="status">Created '+Number(p.missing)+' hidden combinations.</p>');}
+    if(p.write&&p.signature===previous.signature){usage.done('Generate sessions');await loadSchedules(d);if(d===franchiseDraft&&current===session&&content.querySelector('#generation-plan'))content.querySelector('#generation-plan').insertAdjacentHTML('afterbegin','<p role="status">Created '+Number(p.missing)+' hidden combinations.</p>');}
     else box.textContent='Plan changed. Refresh sessions and preview again.';
     return;
    }
@@ -716,7 +850,7 @@ function franchiseTabs(active) {
   ].map(([id,label,ico])=>'<button type="button" data-action="franchise-tab" data-tab="'+id+'" '+(active===id?'aria-current="page"':'')+'>'+icon(ico)+label+'</button>').join('')+'</div>';
 }
 function franchiseTop(title,active) {
-  setPage('Franchises');crumb.textContent=title;
+  setPage('Franchises',title,title==='Manage Franchise'?franchiseDraft?.id:null);crumb.textContent=title;
   return '<div class="franchise-top"><div><h1>'+safe(title)+'</h1></div><button class="back" data-page="Dashboard">← Dashboard</button></div>'+franchiseTabs(active);
 }
 const branchTools=[
@@ -740,7 +874,7 @@ function branchPicker(id){
 }
 function switchBranch(record,target){
  if(!record)return;
- content.innerHTML=franchiseTop('Manage Franchise','manage')+'<section id="directory"></section>';
+ content.innerHTML=franchiseTop('Opening franchise','manage')+'<section id="directory"></section>';
  void openExisting(record,target);
 }
 content.addEventListener('change',e=>{
@@ -751,7 +885,7 @@ function branchTool(key){
  if(!tool||!franchiseDraft)return;
  if(key==='enroll'&&franchiseDraft.id!==null){enrollmentMenu();return;}
  if(key==='calendar'){openFranchiseCard(key);return;}
- setPage('Franchises');crumb.textContent=tool.title;
+ setPage('Franchises',tool.title,franchiseDraft.id);crumb.textContent=tool.title;
  content.innerHTML=branchBack()+'<h1>'+tool.title+'</h1><p class="note">'+(franchiseDraft.id===null?'Create the franchise record first.':'This feature is not connected yet.')+'</p>';
 }
 function franchiseDashboard(record=null,notice='') {
@@ -851,7 +985,7 @@ function schedulePreview(rows) {
   return '<div class="schedule-preview"><strong>Combination preview:</strong> '+(n*2)+' displayed classroom schedules · '+(n*39)+' hidden combinations · '+(n*41)+' total unique session records. Only displayed classroom schedules count toward physical capacity.'+(problems.length?'<br><strong>Issues:</strong> '+problems.map(safe).join(' '):'')+'<br>Generation and existing-session reconciliation will be handled by a separate preview/apply API.</div>';
 }
 function editorHeader(card) {
-  setPage('Franchises');crumb.textContent=card.title;
+  setPage('Franchises',card.title,franchiseDraft.id);crumb.textContent=card.title;
   return branchBack()+'<div class="franchise-top"><div><h1>'+safe(card.title)+'</h1><p class="sub">'+safe(card.desc)+'</p></div>'+stateChip(sectionStatus(card))+'</div>';
 }
 function openFranchiseCard(key,working) {
@@ -934,7 +1068,7 @@ content.addEventListener('submit',event=>{
   if(!card?.fields)return;
   franchiseDraft.sections[key]=readFranchiseForm(card);
   franchiseDraft.saved.add(key);
-  franchiseDashboard(null,card.title+' draft saved for this session only. No database changes.');
+  usage.event('draft_saved');franchiseDashboard(null,card.title+' draft saved for this session only. No database changes.');
 });
 content.addEventListener('input',event=>{
   if(event.target.closest('[data-franchise-editor="schedules"]')){
@@ -967,7 +1101,7 @@ let pfState={status:'pending',branch:'',page:1,branches:[],names:new Map()};
 function pfLive(host,current){return host.isConnected&&session===current&&ensureSession()}
 function pfError(e){return e.status===401?'Please sign in again.':e.detail||'Unable to complete the request. Please try again.'}
 async function pfGet(path,params={}){const q=new URLSearchParams(params).toString();const r=await requestAPI(path+(q?'?'+q:''));if(!r?.success)throw Error('Unexpected response');return r}
-async function pfPost(path,data){const r=await requestAPI(path,{method:'POST',data});if(!r?.success)throw Error('Unexpected response');return r}
+async function pfPost(path,data){const r=await requestAPI(path,{method:'POST',data});if(!r?.success)throw Error('Unexpected response');if(data.apply!==false&&path!=='no_student_withdraw')usage.done(path);return r}
 async function pfBranches(host,current){
  if(pfState.branches.length)return pfState.branches;
  const r=await requestAPI('no_franchise_list');
@@ -1014,7 +1148,7 @@ function pfSnapshot(f){
  pfPanel('Previous parent feedback',feedback.length?pfTable(['Question','Answer','Comments'],feedback.map(r=>pfRow([r.question_snapshot||r.question_code,pfAnswer(r),r.comments]))):'<p class="sub">No recorded answers in this snapshot.</p>');
 }
 async function pfDetail(id,notice=''){
- setPage('Parent Follow-ups');content.innerHTML=pfHead('Follow-up case')+'<div id="pf-detail" role="region">Loading case…</div>';const host=content.querySelector('#pf-detail'),current=session;
+ setPage('Parent Follow-ups','Follow-up case');content.innerHTML=pfHead('Follow-up case')+'<div id="pf-detail" role="region">Loading case…</div>';const host=content.querySelector('#pf-detail'),current=session;
  try{
   const r=await pfGet('no_parent_followup_detail',{followup_id:id});if(!pfLive(host,current))return;
   const f=r.followup,p=r.parent||{},children=pfArray(r.children),surveys=pfArray(r.surveys);
@@ -1048,7 +1182,7 @@ async function pfDetail(id,notice=''){
  }catch(e){if(pfLive(host,current))host.innerHTML='<p role="alert">'+safe(pfError(e))+'</p><button class="outline" data-pf="detail" data-id="'+safe(id)+'">Retry</button>'}
 }
 async function pfCreate(){
- setPage('Parent Follow-ups');content.innerHTML=pfHead('Add inactive family')+'<div id="pf-create" class="franchise-form"><p role="status">Loading franchises…</p></div>';const host=content.querySelector('#pf-create'),current=session;
+ setPage('Parent Follow-ups','Add inactive family');content.innerHTML=pfHead('Add inactive family')+'<div id="pf-create" class="franchise-form"><p role="status">Loading franchises…</p></div>';const host=content.querySelector('#pf-create'),current=session;
  try{
   const branches=await pfBranches(host,current);if(!pfLive(host,current))return;
   host.innerHTML='<form id="pf-create-form"><div class="form-fields"><label class="field">Franchise<select name="branch" required>'+pfOption('','Select franchise','')+branches.map(x=>pfOption(x.id,x.name,pfState.branch)).join('')+'</select></label><label class="field">Inactive family<select name="parent" required disabled><option value="">Select franchise first</option></select></label><label class="field">Child<select name="student" required disabled><option value="">Select family first</option></select></label><label class="field">Inactivation date and time (Philippines)<input type="datetime-local" name="inactivated_at" required step="1"></label><label class="field wide">Reported reason (optional)<input name="reported_reason"></label><label class="field wide">Reported comments (optional)<textarea name="reported_comments"></textarea></label></div><div class="form-actions"><button type="submit" class="primary">Preview case</button></div></form><div id="pf-preview" role="status"></div><p class="sub" style="margin-top:10px">Only already-inactive families can be added. This does not change enrollment or account status or send a survey.</p>';
@@ -1081,7 +1215,7 @@ function pfAction(b){const a=b.dataset.pf;if(!a)return false;switch(a){case 'lis
 async function openStudentWithdrawal(){
  if(!franchiseDraft?.record)return franchiseList('manage');
  const selectedBranch=franchiseDraft.record;
- setPage('Franchises');crumb.textContent='Withdraw Student';
+ setPage('Franchises','Withdraw Student',franchiseDraft.id);crumb.textContent='Withdraw Student';
  content.innerHTML=branchBack()+'<div class="heading"><div><h1>Withdraw Student</h1><p class="sub">Record a confirmed departure. Temporary absences should not be recorded here.</p></div></div><section class="franchise-form" id="withdraw-workspace"><p role="status">Loading franchises…</p></section>';
  const host=content.querySelector('#withdraw-workspace'),current=session;icons();
  try{
@@ -1130,7 +1264,7 @@ async function openStudentWithdrawal(){
       const out=await pfPost('no_student_withdraw',{...data,apply:true});
       if(!pfLive(host,current))return;
       if(out.apply!==true||out.student_withdrawn!==true||Number(out.student_id)!==child.id)throw Error('Withdrawal not confirmed');
-      const draft=drafts.get(selectedBranch.id);if(draft){void loadFamilies(draft);void loadHomeAccounts(draft);}
+      usage.done('Withdraw Student');const draft=drafts.get(selectedBranch.id);if(draft){void loadFamilies(draft);void loadHomeAccounts(draft);}
       host.innerHTML='<div class="franchise-notice saved" role="status"><strong>Withdrawal recorded.</strong><p>'+safe(child.name||child.preferred_name||'Student #'+child.id)+' is now inactive.</p><p>'+(out.followup_queued?'Parent follow-up queued. The scheduled task will create the case in Parent Follow-ups.':'The parent remains active. No family exit survey is queued.')+'</p></div><div class="form-actions"><button class="primary" data-op="Withdraw Student" data-module="Students">Record another withdrawal</button><button class="outline" data-page="Parent Follow-ups">Parent Follow-ups</button></div>';
       icons();
      }catch(err){
@@ -1147,20 +1281,20 @@ function icons(){window.lucide?.createIcons({attrs:{width:16,height:16}})}
 function navButton(label,ico){return '<button class="nav" data-page="'+label+'">'+icon(ico)+label+'</button>'}
 nav.innerHTML=navButton('Dashboard','layout-dashboard')+['Operations','Management','System'].map(g=>'<div class="group">'+g+'</div>'+modules.filter(m=>m.group===g).map(m=>navButton(m.name,m.icon)).join('')).join('');
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
-function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
+function setPage(name,screen=name,id=null){usage.view(screen,id);crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function enrollmentMenu(){
  if(!franchiseDraft?.record)return franchiseList('manage');
  const m={ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Withdraw Student']};
  const symbols=['clipboard-list','pencil','refresh-cw','calendar-days','arrow-right-left','circle-pause'];
- setPage('Franchises');crumb.textContent='Enrollments';
+ setPage('Franchises','Enrollments',franchiseDraft.id);crumb.textContent='Enrollments';
  content.innerHTML=branchBack()+'<div class="heading"><h1>Enrollments · '+safe(franchiseDraft.record.name)+'</h1></div>'+
  '<div class="setup-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));max-width:1140px">'+m.ops.map((op,i)=>
  '<button type="button" class="setup-card" style="min-height:0;padding:14px" data-module="Enrollments" data-op="'+safe(op)+'"><span class="tilehead"><span class="tileicon">'+icon(symbols[i])+'</span><span class="tiletitle">'+safe(op)+'</span><span style="margin-left:auto;color:var(--accent)">'+icon('chevron-right')+'</span></span></button>').join('')+'</div>';
  icons();
 }
 async function recordSearch(){
- setPage('Data Maintenance');crumb.textContent='Search records';
+ setPage('Data Maintenance','Search records');crumb.textContent='Search records';
  const types={student:['Students','families'],parent:['Parents','families'],teacher:['Teachers & staff','teachers'],franchise:['Franchises',''],user:['NestGuide accounts','accounts'],parent_user:['NestHome accounts','accounts']};
  content.innerHTML='<button class="back" data-page="Data Maintenance">← Data Maintenance</button><div class="heading"><h1>Search records</h1></div><form class="franchise-form" id="find-record"><div class="form-fields"><label class="field">Across all franchises<select name="category">'+Object.entries(types).map(([key,[label]])=>pfOption(key,label)).join('')+'</select></label><label class="field">Name, login or record ID<input name="search" required maxlength="100" autocomplete="off"></label></div><div class="form-actions"><button class="primary">Search</button></div></form><section id="record-results" style="margin-top:12px" role="status"></section>';
  const form=content.querySelector('#find-record'),results=content.querySelector('#record-results'),current=session;
@@ -1355,6 +1489,7 @@ async function enrollmentStart(){
    if(!valid())return;
    const j=result.journey;
    if(!result.applied||j?.id!==a.journey_id||j.franchise_id!==branch.id||j.student_id!==c.id||j.parent_id!==c.parentId||!j.enrolled)throw Error();
+   usage.done('Link existing student');
    const target=host.querySelector('#en-results');
    const message=document.createElement('p');
    message.setAttribute('role','status');
@@ -1368,7 +1503,7 @@ async function enrollmentStart(){
 
  if(!franchiseDraft?.record)return franchiseList('manage');
  const branch=franchiseDraft.record;
- setPage('Franchises');crumb.textContent='Add Enrollment';
+ setPage('Franchises','Add Enrollment',franchiseDraft.id);crumb.textContent='Add Enrollment';
  content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment · '+safe(branch.name)+'</h1></div><section id="enroll-start">Loading franchises…</section>';
  const host=content.querySelector('#enroll-start'),current=session;
  const live=()=>host.isConnected&&session===current&&ensureSession();
@@ -1378,6 +1513,7 @@ async function enrollmentStart(){
  let days=3,items=[],ticket=0,source=null;
  function list(){
   source=null;
+  usage.view('Add Enrollment',branch.id);
   host.innerHTML='<div class="franchise-form" style="max-width:none"><div class="form-fields" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));max-width:740px"><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div></div><div id="en-results" style="margin-top:12px"></div>';
   host.querySelector('#en-days').onchange=e=>{days=Number(e.target.value);refresh();};
   refresh();
@@ -1409,7 +1545,7 @@ async function enrollmentStart(){
   }catch(e){if(live()&&n===ticket&&status.isConnected)status.innerHTML='Appointments unavailable. '+button('refresh','Retry')+' You can still start a new enrollment.';}
  }
  function begin(a){
-  ++ticket;source=a;
+  ++ticket;source=a;usage.view('Enrollment draft',branch.id);usage.event('enrollment_draft',{kind:a?'appointment':'manual'});
   const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
   const field=(key,label,type='text',required=true,wide=false,value=a?.[key]??'',extra='')=>'<label class="field'+(wide?' wide':'')+'">'+label+(!required?' (optional)':'')+'<input type="'+type+'" name="'+key+'" value="'+safe(value)+'" '+(required?'required ':'')+extra+'></label>';
   const choice=(key,label,options,blank='Select…')=>'<label class="field">'+label+'<select name="'+key+'" required>'+pfOption('',blank)+options.map(v=>pfOption(v,v)).join('')+'</select></label>';
@@ -1598,7 +1734,7 @@ async function enrollmentStart(){
  };
  list();
 }
-function operation(op,m){if(m==='Data Maintenance'&&op==='Search records'){recordSearch();return;}if(m==='Enrollments'&&op==='Add Enrollment'){void enrollmentStart();return;}if(op==='Withdraw Student'&&(m==='Students'||m==='Enrollments')){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m==='Enrollments'?'Franchises':m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+function operation(op,m){if(m==='Data Maintenance'&&op==='Search records'){recordSearch();return;}if(m==='Enrollments'&&op==='Add Enrollment'){void enrollmentStart();return;}if(op==='Withdraw Student'&&(m==='Students'||m==='Enrollments')){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m==='Enrollments'?'Franchises':m,op,m==='Enrollments'?franchiseDraft?.id:null);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
 root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(pfAction(b))return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
