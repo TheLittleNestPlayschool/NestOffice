@@ -1115,7 +1115,73 @@ function tile(m){return '<div class="tile"><div class="tilehead"><div class="til
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
 function modulePage(name){if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
-function operation(op,m){if(op==='Withdraw Student'&&m==='Students'){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
+async function enrollmentStart(){
+ setPage('Enrollments');crumb.textContent='Add Enrollment';
+ content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start" class="panel">Loading franchises…</section>';
+ const host=content.querySelector('#enroll-start'),current=session;
+ const live=()=>host.isConnected&&session===current&&ensureSession();
+ const button=(key,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'outline')+'" data-en="'+key+'">'+label+'</button>';
+ const table=(heads,body)=>'<div class="franchise-list" style="overflow:auto"><table><thead><tr>'+heads.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+ const date=t=>new Date(Number(t)).toLocaleString('en-GB',{timeZone:'Asia/Manila',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',hour12:true});
+ let branches,branch,days=3,items=[],ticket=0,source=null;
+ try{
+  const data=await requestAPI('no_franchise_list');
+  if(!live())return;
+  branches=data.franchises.filter(b=>Number.isInteger(b.id)&&b.status!=='closed').sort((a,b)=>a.name.localeCompare(b.name));
+ }catch(e){if(live()){host.innerHTML='Could not load branches. '+button('retry','Retry');host.querySelector('button').onclick=enrollmentStart;}return;}
+ function list(){
+  source=null;
+  host.innerHTML='<div class="form-fields"><label class="field">Franchise<select id="en-branch">'+pfOption('','Select franchise')+branches.map(b=>pfOption(b.id,b.name+(b.training_mode?' · Training':''),branch?.id)).join('')+'</select></label><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div><div id="en-results"></div>';
+  host.querySelector('#en-branch').onchange=e=>{branch=branches.find(b=>b.id===Number(e.target.value));refresh();};
+  host.querySelector('#en-days').onchange=e=>{days=Number(e.target.value);refresh();};
+  refresh();
+ }
+ async function refresh(){
+  const n=++ticket,box=host.querySelector('#en-results');
+  items=[];
+  if(!branch){box.innerHTML='<p>Select a franchise to begin.</p>';return;}
+  box.innerHTML='<div class="franchise-top" style="margin:16px 0"><h2>Free trials &amp; visits</h2>'+button('new','+ Create New Enrollment',true)+'</div><div role="status">Loading appointments…</div>';
+  const status=box.querySelector('[role=status]');
+  try{
+   const data=await requestAPI('no_enrollment_appointments?franchise_id='+branch.id+'&days='+days);
+   if(!live()||n!==ticket||!status.isConnected)return;
+   if(data.franchise?.id!==branch.id||!Array.isArray(data.appointments)||data.appointments.some(a=>!a.event_id||!a.journey_id||!(a.scheduled_for>0)))throw Error();
+   items=data.appointments;
+   status.innerHTML=items.length?table(['Child','Parent','Scheduled · Manila','Type',''],items.map((a,i)=>'<tr><td><strong>'+safe(a.child_name||'Name unavailable')+'</strong></td><td>'+safe(a.parent_name||'—')+'</td><td>'+safe(date(a.scheduled_for))+'</td><td>'+safe(a.kind)+(a.reported?' · Reported enrolled':'')+'</td><td>'+button(i,'Enroll')+'</td></tr>').join('')):'No eligible appointments in this period.';
+  }catch(e){if(live()&&n===ticket&&status.isConnected)status.innerHTML='Appointments unavailable. '+button('refresh','Retry')+' You can still start a new enrollment.';}
+ }
+ function begin(a){
+  ++ticket;source=a;
+  const fields=[['parent_name','Parent name'],['child_name','Child name'],['phone','Mobile number'],['email','Email'],['address','Address (optional)'],['preferred_name','Preferred name']];
+  host.innerHTML='<div class="franchise-top"><h2>'+safe(branch.name)+'</h2>'+button('back','← Start over')+'</div><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'New registration · No appointment selected')+'</p><form class="franchise-form" autocomplete="off"><div class="form-fields">'+fields.map(([k,label])=>'<label class="field">'+label+'<input name="'+k+'" value="'+safe(a?.[k]||'')+'" '+(k.endsWith('_name')&&k!=='preferred_name'?'required':'')+'></label>').join('')+'</div><p>Draft only. Leaving this form discards the details. No enrollment or Ads Journey update will be saved.</p><button class="primary" type="submit">Check existing families</button></form><div role="status"></div>';
+  const form=host.querySelector('form'),status=host.querySelector('[role=status]');
+  form.oninput=()=>{ticket++;status.textContent='';};
+  form.onsubmit=async e=>{
+   e.preventDefault();if(!live())return;
+   const n=++ticket,values=Object.fromEntries(new FormData(form));
+   const norm=x=>String(x||'').trim().toLowerCase().replace(/\s+/g,' '),phone=x=>String(x||'').replace(/\D/g,'').slice(-10);
+   if(!norm(values.child_name)||!norm(values.parent_name)){status.textContent='Enter parent and child names.';return;}
+   status.textContent='Checking this branch…';
+   try{
+    const data=await requestAPI('no_franchise_families?franchise_id='+branch.id);
+    if(!live()||ticket!==n||!form.isConnected)return;
+    if(data.franchise?.id!==branch.id)throw Error();
+    const hits=auditFamilies(data).groups.filter(({p,kids})=>norm(familyParentName(p))===norm(values.parent_name)||(norm(values.email)&&norm(values.email)===norm(p.email))||(phone(values.phone).length>=7&&phone(values.phone)===phone(p.phone))||kids.some(({child})=>norm(child.name)===norm(values.child_name)));
+    status.innerHTML=hits.length?'<h3>Possible matches at this branch</h3>'+table(['Parent','Children'],hits.map(({p,kids})=>'<tr><td>'+safe(familyParentName(p))+'</td><td>'+kids.map(({child})=>safe(child.name)+(child.is_active?'':' (inactive)')).join(', ')+'</td></tr>').join('')):'No exact family matches at this branch.';
+   }catch(e){if(live()&&ticket===n)status.textContent='Family check unavailable. Try again.';}
+  };
+ }
+ host.onclick=e=>{
+  const b=e.target.closest('[data-en]');if(!b||!live())return;
+  const k=b.dataset.en;
+  if(k==='back'){if(window.confirm('Discard this draft and return to appointments?'))list();}
+  else if(k==='refresh')refresh();
+  else if(k==='new')begin(null);
+  else if(items[Number(k)])begin(items[Number(k)]);
+ };
+ list();
+}
+function operation(op,m){if(m==='Enrollments'&&op==='Add Enrollment'){void enrollmentStart();return;}if(op==='Withdraw Student'&&m==='Students'){openStudentWithdrawal();return;}if(op==='Add Franchise'&&m==='Franchises'){selectDraft();franchiseDashboard();return;}setPage(m);crumb.textContent=op;content.innerHTML='<button class="back" data-page="'+m+'">← '+m+'</button><div class="heading"><div><h1>'+op+'</h1><p class="sub">Management operation</p></div></div><div class="note">This operation is not connected yet. No records can be created or changed until its API is implemented.</div>';icons()}
 root.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action==='signout'){showLogin();return;}if(!ensureSession())return;if(pfAction(b))return;if(franchiseAction(b))return;if(b.classList.contains('mobilemenu')){root.querySelector('aside').classList.toggle('open');return;}if(b.dataset.op)operation(b.dataset.op,b.dataset.module);else if(b.dataset.page==='Dashboard')dashboard();else if(b.dataset.page)modulePage(b.dataset.page)});
 showLogin();
 })();
