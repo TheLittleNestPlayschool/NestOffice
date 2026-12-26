@@ -1164,6 +1164,41 @@ function enrollmentEvidence(a,records){
  const label=active?'Possible active match · Review':candidates.length?'Possible inactive match · Review':a.reported?'Reported only · No match':'No match found';
  return {label,candidates};
 }
+function entrySlots(data,audit,program,detail){
+ const report=scheduleReport(data.sessions,null),result=[];
+ const special=String(detail.special_needs_schedule||'').trim();
+ const match=special.match(/^(\d{1,2}):(\d\d)\s*(?:to|-)\s*(\d{1,2}):(\d\d)\s*(am|pm)?\.?\s*(mwf|tths)(?:\s+or\s+(mwf|tths))?\.?$/i);
+ const sameTime=(value,h,m,end)=>{
+  const hour=Number(value.slice(0,2));
+  if(value.slice(3)!==m)return false;
+  if(!match[5])return Number(h)>12?hour===Number(h):hour%12===Number(h)%12;
+  if(!end&&Number(match[1])>Number(match[3]))return hour%12===Number(h)%12;
+  return hour===Number(h)%12+(match[5].toLowerCase()==='pm'?12:0);
+ };
+ const allowed=match&&[match[6],match[7]].filter(Boolean).map(x=>x.toLowerCase()==='mwf'?'024':'135').join('');
+ for(const slot of report.list){
+  const seats=audit.slots.get(slot.range);
+  if(!seats)continue;
+  if(program==='Special needs'&&match&&(!sameTime(slot.start,match[1],match[2],false)||!sameTime(slot.end,match[3],match[4],true)))continue;
+  for(const plan of slot.plan){
+   if(plan.action!=='Ready')continue;
+   const indices=plan.k.split('');
+   if(program==='Special needs'&&match&&!indices.every(i=>allowed.includes(i)))continue;
+   const cells=indices.map(i=>seats.get(weekdays[i]));
+   if(cells.some(c=>!c))continue;
+   const row=slot.groups.get(plan.k).find(r=>r.is_active);
+   result.push({id:row.id,standard:row.display,count:indices.length,label:dayLabel(plan.k)+' · '+slot.range,free:Math.min(...cells.map(c=>c.limit-c.count))});
+  }
+ }
+ return result;
+}
+function entryMatches(audit,v){
+ const phone=x=>String(x||'').replace(/\D/g,'').slice(-10);
+ return audit.groups.filter(({p,kids})=>enrollmentWords(familyParentName(p))===enrollmentWords(v.parent_name)||
+  (v.email&&v.email.toLowerCase()===String(p.email||'').trim().toLowerCase())||
+  (phone(v.phone).length>=7&&phone(v.phone)===phone(p.phone))||
+  kids.some(({child})=>enrollmentWords(child.name)===enrollmentWords(v.child_name)));
+}
 async function enrollmentStart(){
  async function reviewLink(a,c,b){
   if(a?.linked||!a?.reported||!c?.active||!c.parentId||!b.isConnected||!live())return;
@@ -1246,28 +1281,153 @@ async function enrollmentStart(){
  }
  function begin(a){
   ++ticket;source=a;
-  const fields=[['parent_name','Parent name'],['child_name','Child name'],['phone','Mobile number'],['email','Email'],['address','Address (optional)'],['preferred_name','Preferred name']];
-  const field=([k,label])=>'<label class="field">'+label+'<input name="'+k+'" value="'+safe(a?.[k]||'')+'" '+(k==='parent_name'||k==='child_name'?'required':'')+'></label>';
-  const group=(title,indices)=>'<div style="min-width:0"><h2 style="font-size:15px;margin:0 0 12px">'+title+'</h2><div style="display:grid;gap:10px">'+indices.map(i=>field(fields[i])).join('')+'</div></div>';
-  host.innerHTML='<form class="franchise-form" style="max-width:1100px" autocomplete="off">'+
-   '<div class="franchise-top" style="align-items:center;padding-bottom:12px;border-bottom:1px solid var(--line)"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+'</p></div>'+button('back','← Start over')+'</div>'+
-   '<div class="form-fields" style="gap:20px">'+group('Parent details',[0,2,3])+group('Child details',[1,5,4])+'</div>'+
-   '<div class="form-actions"><button class="primary" type="submit">Check existing families</button><span class="sub">Draft only · Leaving this screen discards your entries.</span></div></form><div role="status" style="margin-top:12px"></div>';
-  const form=host.querySelector('form'),status=host.querySelector('[role=status]');
-  form.oninput=()=>{ticket++;status.textContent='';};
-  form.onsubmit=async e=>{
-   e.preventDefault();if(!live())return;
-   const n=++ticket,values=Object.fromEntries(new FormData(form));
-   const norm=x=>String(x||'').trim().toLowerCase().replace(/\s+/g,' '),phone=x=>String(x||'').replace(/\D/g,'').slice(-10);
-   if(!norm(values.child_name)||!norm(values.parent_name)){status.textContent='Enter parent and child names.';return;}
-   status.textContent='Checking this branch…';
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const field=(key,label,type='text',required=true,wide=false,value=a?.[key]??'',extra='')=>'<label class="field'+(wide?' wide':'')+'">'+label+(!required?' (optional)':'')+'<input type="'+type+'" name="'+key+'" value="'+safe(value)+'" '+(required?'required ':'')+extra+'></label>';
+  const choice=(key,label,options,blank='Select…')=>'<label class="field">'+label+'<select name="'+key+'" required>'+pfOption('',blank)+options.map(v=>pfOption(v,v)).join('')+'</select></label>';
+  const check=(key,label)=>'<label class="check-field"><input type="checkbox" name="'+key+'"> '+label+'</label>';
+  const grid=html=>'<div class="entry-fields">'+html+'</div>';
+  const sec=(n,title,html)=>'<section><h2><span>0'+n+'</span>'+title+'</h2>'+html+'</section>';
+  const person=(key,title)=>grid(field(key+'_name',title,'text',true,true)+field(key+'_relationship','Relationship')+field(key+'_phone','Phone','tel'));
+  const optional=(key,title,body)=>'<div>'+check(key,title)+'<div data-optional="'+key+'" hidden>'+body+'</div></div>';
+  const health=[['allergies','Known allergies or dietary restrictions?'],['medical','Medical conditions or medication needs?'],['care','Special care or accommodations?']];
+  const optionalGuardian=optional('second','Add second parent or guardian',person('second_parent','Full name')+grid(field('second_parent_email','Email','email',false)+field('second_parent_address','Different address','text',false)));
+  const parent=sec(1,'Parent or guardian',grid(field('parent_name','Full name','text',true,true)+field('relationship','Relationship to child')+field('phone','Mobile number','tel')+field('email','Email','email',false)+field('parent_language','Preferred language')+field('address','Home address','text',false,true))+optionalGuardian);
+  const child=sec(2,'Student',grid(field('child_name','Full name','text',true,true)+field('preferred_name','Preferred name')+field('date_of_birth','Date of birth','date',true,false,'','max="'+today+'"')+field('gender','Gender','text',false)+field('primary_language','Primary language')+field('nationality','Nationality','text',false,true))+optional('different_address','Child lives at another address',field('home_address','Child’s home address')));
+  const emergency=sec(3,'Emergency contacts','<p class="sub">Use a contact other than the parents.</p>'+person('emergency_1','Full name')+optional('extra_contact','Add second emergency contact',person('emergency_2','Full name')));
+  const people=[['parent','Primary guardian'],['second_parent','Second guardian'],['emergency_1','Emergency contact 1'],['emergency_2','Emergency contact 2']];
+  const pickups=sec(4,'Authorized pickups','<p class="sub">Select only those authorized on the signed form.</p>'+people.map(([k])=>'<label class="check-field"><input type="checkbox" name="pickup_'+k+'"><span data-person="'+k+'"></span></label>').join('')+'<div class="entry-stack" id="pickup-list"></div><button type="button" class="outline" data-add-pickup>Add another person</button>');
+  const safety=sec(5,'Health &amp; safety','<div class="entry-stack">'+health.map(([key,q])=>choice(key,q,['No','Yes'])+'<label class="field" hidden>Details and care instructions<textarea name="'+key+'_details" required disabled></textarea></label>').join('')+'</div>');
+  const program=sec(6,'Program &amp; schedule','<div class="entry-stack">'+grid('<label class="field">Program<select name="program" required><option value="">Loading…</option></select></label>'+field('start_date','First attendance','date'))+'<div id="slot-list" class="entry-stack"></div><div id="slot-selected" role="status"></div><div id="program-check" hidden>'+check('eligible','I checked that the branch offers this program on every selected day.')+'</div></div>');
+  const billing=sec(7,'Tuition &amp; billing',grid(field('enrolled_date','Enrollment date','date',true,false,today)+field('tuition','Tuition (₱)','number',true,false,'','min="0" step="0.01"')+field('billing_cycle_start','Billing cycle starts','date')+field('next_bill_date','Next billing date','date'))+'<p class="sub" id="fee-note">Enter the agreed billing dates from the form.</p>');
+  const signed=sec(8,'Signed paper form',check('signed','Signed enrollment form is on file at the franchise')+field('signed_date','Date signed','date',true,false,'','max="'+today+'"'));
+  const pair=(l,r)=>'<div class="entry-pair">'+l+r+'</div>';
+  host.innerHTML='<form class="franchise-form entry-sheet" autocomplete="off"><div class="franchise-top"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+' · Draft only. Leaving discards entries.</p></div>'+button('back','← Start over')+'</div>'+pair(parent,child)+'<div class="entry-row"><button class="outline" type="button" data-lookup>Check existing families</button><span class="sub" id="ready-note">Loading branch records…</span></div><div id="existing"></div>'+pair(emergency,pickups)+safety+program+pair(billing,signed)+'<div class="entry-row"><button class="primary" type="submit">Review enrollment</button><span class="sub">Review only · No records will be saved.</span></div><div id="entry-result" class="entry-summary" role="status"></div></form>';
+  const form=host.querySelector('form'),find=q=>form.querySelector(q),el=k=>form.elements.namedItem(k);
+  const result=find('#entry-result'),existing=find('#existing'),ready=find('#ready-note');
+  const values=()=>Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,String(v).trim()]));
+  let data,audit,detail,slots=[],selected=null,serial=0;
+  el('signed').required=true;
+  function sync(){
+   for(const block of form.querySelectorAll('[data-optional]')){
+    block.hidden=!el(block.dataset.optional).checked;
+    for(const input of block.querySelectorAll('input'))input.disabled=block.hidden;
+   }
+   for(const [key,title] of people){
+    const name=el(key+'_name'),pick=el('pickup_'+key);
+    pick.disabled=name.disabled||!name.value.trim();
+    if(pick.disabled)pick.checked=false;
+    pick.parentElement.hidden=name.disabled;
+    find('[data-person="'+key+'"]').textContent=title+(name.value.trim()?' · '+name.value.trim():'');
+   }
+   for(const [key] of health){
+    const note=el(key+'_details');
+    note.parentElement.hidden=note.disabled=el(key).value!=='Yes';
+   }
+  }
+  sync();
+  const clearReview=()=>{result.textContent='';};
+  form.oninput=e=>{
+   clearReview();sync();
+   if(['parent_name','child_name','email','phone'].includes(e.target.name))existing.textContent='';
+  };
+  find('[data-add-pickup]').onclick=()=>{
+   clearReview();
+   const key='other_'+(++serial),box=document.createElement('div');
+   box.className='repeat-row';box.dataset.pick=key;
+   box.innerHTML=person(key,'Full name')+'<button class="link" type="button">Remove</button>';
+   box.querySelector('button').onclick=()=>{box.remove();clearReview();};
+   find('#pickup-list').append(box);box.querySelector('input').focus();
+  };
+  function lookup(){
+   if(!audit){existing.textContent='Branch records unavailable.';return [];}
+   const v=values();
+   if(!v.parent_name||!v.child_name){existing.textContent='Enter both names to check this branch.';return [];}
+   const hits=entryMatches(audit,v);
+   existing.innerHTML=hits.length?'<p class="entry-warning">Possible existing families · Review before registering.</p>'+table(['Parent','Children'],hits.map(({p,kids})=>'<tr><td>'+safe(familyParentName(p))+'</td><td>'+kids.map(({child})=>safe(child.name)+(child.is_active?'':' (inactive)')).join(', ')+'</td></tr>').join('')):'No matching family found at this branch.';
+   return hits;
+  }
+  find('[data-lookup]').onclick=lookup;
+  function renderSlots(){
+   selected=null;clearReview();
+   const special=el('program').value==='Special needs';
+   const facts=String(detail.special_needs_schedule||'').trim();
+   const verify=special||!!facts;
+   find('#program-check').hidden=!verify;
+   Object.assign(el('eligible'),{checked:false,required:verify,disabled:!verify});
+   el('tuition').value='';find('#slot-selected').textContent='';
+   find('#fee-note').textContent='Choose a schedule to check tuition.';
+   slots=entrySlots(data,audit,el('program').value,detail);
+   const choices=rows=>'<div class="entry-picks">'+rows.map(s=>'<button class="slot-choice" type="button" data-slot="'+s.id+'" aria-pressed="false" '+(s.free<1?'disabled':'')+'><strong>'+safe(s.label)+'</strong><span>'+(s.free>0?s.free+' open':'Full')+'</span></button>').join('')+'</div>';
+   const regular=slots.filter(s=>s.standard),alternatives=slots.filter(s=>!s.standard);
+   find('#slot-list').innerHTML=(facts?'<p class="sub">Special needs schedule · '+safe(facts)+'</p>':'')+
+    '<strong>Standard schedules</strong><p class="sub">Open seats use current active enrollments. Future changes and reserved spaces are excluded from this estimate.</p>'+
+    (regular.length?choices(regular):'<p>No matching standard schedules.</p>')+
+    (alternatives.length?'<details><summary>Alternative schedules · Additional tuition applies</summary>'+[3,2,1].map(n=>{
+     const group=alternatives.filter(s=>s.count===n);
+     return group.length?'<details><summary>'+n+(n===1?' day':' days')+' per week</summary>'+choices(group)+'</details>':'';
+    }).join('')+'</details>':'');
+  }
+  el('program').onchange=renderSlots;
+  find('#slot-list').onclick=e=>{
+   const b=e.target.closest('[data-slot]');if(!b||b.disabled)return;
+   const next=slots.find(s=>s.id===Number(b.dataset.slot));
+   if(!next||next.free<1||next===selected)return;
+   clearReview();selected=next;el('eligible').checked=false;
+   for(const item of form.querySelectorAll('[data-slot]'))item.setAttribute('aria-pressed',String(item===b));
+   find('#slot-selected').textContent='Selected · '+selected.label;
+   el('tuition').value=selected.standard?(el('program').value==='Special needs'?detail.tuition_fee_special:detail.tuition_fee)??'':'';
+   find('#fee-note').textContent=selected.standard?'Verify the agreed tuition and billing dates against the form.':'Alternative schedule · Enter the agreed premium tuition from the form.';
+  };
+  async function load(){
+   ready.textContent='Loading branch records…';
    try{
-    const data=await requestAPI('no_franchise_families?franchise_id='+branch.id);
-    if(!live()||ticket!==n||!form.isConnected)return;
-    if(data.franchise?.id!==branch.id)throw Error();
-    const hits=auditFamilies(data).groups.filter(({p,kids})=>norm(familyParentName(p))===norm(values.parent_name)||(norm(values.email)&&norm(values.email)===norm(p.email))||(phone(values.phone).length>=7&&phone(values.phone)===phone(p.phone))||kids.some(({child})=>norm(child.name)===norm(values.child_name)));
-    status.innerHTML=hits.length?'<h3>Possible matches at this branch</h3>'+table(['Parent','Children'],hits.map(({p,kids})=>'<tr><td>'+safe(familyParentName(p))+'</td><td>'+kids.map(({child})=>safe(child.name)+(child.is_active?'':' (inactive)')).join(', ')+'</td></tr>').join('')):'No exact family matches at this branch.';
-   }catch(e){if(live()&&ticket===n)status.textContent='Family check unavailable. Try again.';}
+    const [families,info]=await Promise.all(['no_franchise_families','no_franchise_get'].map(path=>requestAPI(path+'?franchise_id='+branch.id)));
+    if(!live()||!form.isConnected)return;
+    if(families.franchise?.id!==branch.id||info.franchise?.id!==branch.id)throw Error();
+    data=families;detail=info.franchise;audit=auditFamilies(data);
+    const programs=['Playschool'];
+    if(detail.special_needs_schedule||Number(detail.tuition_fee_special)>0)programs.push('Special needs');
+    el('program').innerHTML=programs.map(p=>pfOption(p,p)).join('');
+    renderSlots();
+    ready.textContent='Branch records loaded';
+    if(a?.parent_name&&a.child_name)lookup();
+   }catch(e){
+    if(!live()||!form.isConnected)return;
+    audit=null;ready.innerHTML='Could not load branch records. <button type="button" class="link">Retry</button>';
+    ready.querySelector('button').onclick=load;
+   }
+  }
+  void load();
+  form.onsubmit=e=>{
+   e.preventDefault();if(!live())return;
+   const v=values();
+   const warn=msg=>{result.innerHTML='<p class="entry-warning">'+safe(msg)+'</p>';};
+   if(!audit)return warn('Load branch records before review.');
+   for(const input of form.querySelectorAll('[required]:enabled'))if(!input.value.trim()){warn('Complete all required fields.');input.focus();return;}
+   const contacts=people.filter(([k])=>v['pickup_'+k]).map(([k])=>v[k+'_name']+' · '+v[k==='parent'?'relationship':k+'_relationship']+' · '+v[k==='parent'?'phone':k+'_phone']);
+   for(const box of form.querySelectorAll('[data-pick]')){
+    const k=box.dataset.pick;contacts.push([v[k+'_name'],v[k+'_relationship'],v[k+'_phone']].join(' · '));
+   }
+   if(!contacts.length)return warn('Select at least one authorized pickup person.');
+   if(!selected||selected.free<1)return warn('Select an available schedule.');
+   if(v.date_of_birth>v.start_date)return warn('Check the birth date and start date.');
+   if(v.next_bill_date<v.billing_cycle_start)return warn('Next billing date precedes the start of the billing cycle.');
+   const hits=lookup();
+   const line=(label,...parts)=>'<p><strong>'+safe(label)+'</strong> · '+parts.filter(Boolean).map(safe).join(' · ')+'</p>';
+   const personLine=(label,k)=>line(label,v[k+'_name'],v[k+'_relationship'],v[k+'_phone'],v[k+'_email'],v[k+'_address']);
+   result.innerHTML='<section><h2>Enrollment review · '+safe(branch.name)+'</h2>'+
+    (hits.length?'<p class="entry-warning">Possible existing family. Review the matches above to prevent duplicate registration.</p>':'')+
+    (source?line('Appointment',source.kind,date(source.scheduled_for),'Journey #'+source.journey_id):'')+
+    line('Parent',v.parent_name,v.relationship,v.phone,v.email,v.parent_language,v.address)+
+    (v.second?personLine('Second guardian','second_parent'):'')+
+    line('Child',v.child_name,v.preferred_name,v.date_of_birth,v.gender,v.primary_language,v.nationality,v.home_address||v.address)+
+    personLine('Emergency contact','emergency_1')+(v.extra_contact?personLine('Emergency contact 2','emergency_2'):'')+
+    contacts.map(x=>line('Authorized pickup',x)).join('')+health.map(([k,q])=>line(q,v[k],v[k+'_details'])).join('')+
+    line('Program',v.program,selected.label,'Session #'+selected.id)+line('Enrollment',v.enrolled_date,'Starts '+v.start_date)+
+    line('Tuition','₱'+Number(v.tuition).toLocaleString('en-PH'),'Cycle starts '+v.billing_cycle_start,'Next bill '+v.next_bill_date)+
+    line('Signed form on file',v.signed_date)+'<p class="sub">Preview only. Nothing has been saved.</p><button type="button" class="outline">Return to form</button></section>';
+   result.querySelector('button').onclick=()=>form.scrollIntoView({block:'start'});
+   result.scrollIntoView({block:'start'});
   };
  }
  host.onclick=e=>{
