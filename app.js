@@ -1121,10 +1121,43 @@ function enrollmentCandidates(data,a){
  const sessions=new Map(data.sessions.map(r=>[r.id,r]));
  return data.students.filter(c=>name(a.child_name)&&name(c.name)===name(a.child_name)).map(c=>{
   const r=sessions.get(c.session_enrolled);
-  return {student:c.name,id:c.id,active:c.is_active,parent:parents.get(c.parent_id)||'Parent unavailable',schedule:r&&Array.isArray(r.scheduled_days)?r.scheduled_days.join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot:'Schedule unavailable'};
+  return {student:c.name,id:c.id,parentId:c.parent_id,active:c.is_active,parent:parents.get(c.parent_id)||'Parent unavailable',schedule:r&&Array.isArray(r.scheduled_days)?r.scheduled_days.join(', ')+' · '+r.start_time_slot+'–'+r.end_time_slot:'Schedule unavailable'};
  });
 }
 async function enrollmentStart(){
+ async function reviewLink(a,c,b){
+  if(!a?.reported||!c?.active||!c.parentId||!b.isConnected||!live())return;
+  const box=host.querySelector('#en-match'),n=++ticket;
+  const payload={franchise_id:branch.id,journey_id:a.journey_id,event_id:a.event_id,student_id:c.id,parent_id:c.parentId};
+  const valid=()=>live()&&ticket===n&&box.isConnected&&b.isConnected;
+  const note=box.querySelector('[role=status]');
+  let saving=false;
+  b.disabled=true;
+  note.textContent='Checking enrollment…';
+  try{
+   const preview=await requestAPI('no_enrollment_link',{method:'POST',data:{...payload,apply_changes:false}});
+   if(!valid())return;
+   if(preview.applied!==false||preview.journey?.id!==a.journey_id||preview.journey.franchise_id!==branch.id||!preview.journey.enrolled||preview.student?.id!==c.id||preview.parent?.id!==c.parentId||preview.student.parent_id!==c.parentId||preview.event_id!==a.event_id)throw Error();
+   const question=['Link reported enrollment at '+branch.name+'?',a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id,'Appointment: '+a.child_name+' / '+(a.parent_name||'Parent unavailable'),'Student: '+preview.student.name+' #'+c.id,'Parent: '+familyParentName(preview.parent)+' #'+c.parentId,'Only the existing journey’s student and parent links will be saved.'].join('\n');
+   if(!window.confirm(question)){note.textContent='No changes made.';return;}
+   if(!valid())return;
+   saving=true;
+   note.textContent='Saving link…';
+   const result=await requestAPI('no_enrollment_link',{method:'POST',data:{...payload,apply_changes:true}});
+   if(!valid())return;
+   const j=result.journey;
+   if(!result.applied||j?.id!==a.journey_id||j.franchise_id!==branch.id||j.student_id!==c.id||j.parent_id!==c.parentId||!j.enrolled)throw Error();
+   const target=host.querySelector('#en-results');
+   const message=document.createElement('p');
+   message.setAttribute('role','status');
+   message.textContent='Linked '+c.student+' to Journey #'+a.journey_id+'.';
+   void refresh();
+   target.prepend(message);
+  }catch(e){
+   if(valid())note.textContent=saving?'Could not confirm the link. Refresh before retrying.':e.detail||'Could not verify this match. Check that the link endpoint is published.';
+  }finally{if(b.isConnected)b.disabled=false;}
+ }
+
  setPage('Enrollments');crumb.textContent='Add Enrollment';
  content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start" class="panel">Loading franchises…</section>';
  const host=content.querySelector('#enroll-start'),current=session;
@@ -1197,15 +1230,20 @@ async function enrollmentStart(){
   if(k==='back'){if(window.confirm('Discard this draft and return to appointments?'))list();}
   else if(k==='refresh')refresh();
   else if(k==='new')begin(null);
+  else if(k.startsWith('link-')){
+   const [,i,j]=k.split('-');const a=items[i];
+   void reviewLink(a,a?.candidates?.[j],b);
+  }
   else if(k.startsWith('different-')){
    const a=items[Number(k.slice(10))];
    if(a?.candidates?.length)begin(a);
   }else if(items[Number(k)]){
+   ++ticket;
    const a=items[Number(k)];
    if(!a.candidates?.length){begin(a);return;}
    const box=host.querySelector('#en-match');
-   box.innerHTML='<h3>Possible existing student · Journey #'+safe(a.journey_id)+'</h3><p>Compare the parent and schedule. If this is the same child, keep the existing record. No link has been saved.</p>'+
-   table(['Student','Parent on file','Status','Schedule'],a.candidates.map(c=>'<tr><td>'+safe(c.student)+' #'+safe(c.id)+'</td><td>'+safe(c.parent)+'</td><td>'+(c.active?'Active':'Inactive')+'</td><td>'+safe(c.schedule)+'</td></tr>').join(''))+
+   box.innerHTML='<h3>Possible existing student · Journey #'+safe(a.journey_id)+'</h3><p>Compare the parent and schedule before linking. Only reported enrollments can be linked here.</p>'+
+   table(['Student','Parent on file','Status','Schedule',''],a.candidates.map((c,j)=>'<tr><td>'+safe(c.student)+' #'+safe(c.id)+'</td><td>'+safe(c.parent)+'</td><td>'+(c.active?'Active':'Inactive')+'</td><td>'+safe(c.schedule)+'</td><td>'+(a.reported&&c.active&&c.parentId?button('link-'+k+'-'+j,'Review & link',true):'—')+'</td></tr>').join(''))+'<p role="status"></p>'+
    button('different-'+k,'Different child · Start draft');
    box.scrollIntoView({block:'nearest'});
   }
