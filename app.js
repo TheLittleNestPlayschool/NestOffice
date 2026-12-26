@@ -2,7 +2,7 @@
 const root=document.getElementById('nestoffice');
 const modules=[
 {group:'Operations',name:'Franchises',icon:'building-2',desc:'Branch details, setup and franchise accounts.',add:'Add Franchise',ops:['Add Franchise','Edit Franchise','Manage Owners','Configure Programs & Fees','Manage Branch Settings','Close or Reactivate Franchise']},
-{group:'Operations',name:'Enrollments',icon:'clipboard-list',desc:'Enrollments, renewals, transfers and withdrawals.',add:'Add Enrollment',ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Pause or Withdraw Enrollment']},
+{group:'Operations',name:'Enrollments',icon:'clipboard-list',desc:'Enrollments, renewals, transfers and withdrawals.',ops:['Add Enrollment','Edit Enrollment','Renew Enrollment','Change Sessions','Transfer Student','Pause or Withdraw Enrollment']},
 {group:'Operations',name:'Students',icon:'graduation-cap',desc:'Student profiles, records and learning history.',add:'Add Student',ops:['Add Student','Edit Student','Withdraw Student','Manage Student Media','Correct Learning Records','Merge Duplicate Students']},
 {group:'Operations',name:'Parents & Families',icon:'users-round',desc:'Family records, relationships and NestHome accounts.',add:'Add Parent',ops:['Add Parent','Edit Parent','Link Family Members','Manage NestHome Accounts','Merge Duplicate Families']},
 {group:'Operations',name:'Parent Follow-ups',icon:'message-square-heart',desc:'Inactive families, exit surveys and follow-up.',ops:[]},
@@ -1114,7 +1114,16 @@ nav.innerHTML=navButton('Dashboard','layout-dashboard')+['Operations','Managemen
 function tile(m){return '<div class="tile"><div class="tilehead"><div class="tileicon">'+icon(m.icon)+'</div><span class="tiletitle">'+m.name+'</span></div><div class="tileactions">'+(m.add?'<button class="link" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'<button class="link" data-page="'+m.name+'">'+(m.add?'Manage':'Open')+icon('chevron-right')+'</button></div></div>'}
 function setPage(name){crumb.textContent=name;root.querySelectorAll('.nav').forEach(b=>{b.classList.toggle('active',b.dataset.page===name);if(b.dataset.page===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});root.querySelector('aside').classList.remove('open')}
 function dashboard(){setPage('Dashboard');content.innerHTML='<div class="dashboard-heading"><h1>Administration</h1></div><div class="dashboard-grid">'+modules.map(tile).join('')+'</div>';icons()}
-function modulePage(name){if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
+function enrollmentMenu(){
+ const m=modules.find(x=>x.name==='Enrollments');
+ const symbols=['clipboard-list','pencil','refresh-cw','calendar-days','arrow-right-left','circle-pause'];
+ setPage(m.name);
+ content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><h1>Enrollments</h1></div>'+
+ '<div class="setup-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));max-width:1140px">'+m.ops.map((op,i)=>
+ '<button type="button" class="setup-card" style="min-height:0;padding:14px" data-module="Enrollments" data-op="'+safe(op)+'"><span class="tilehead"><span class="tileicon">'+icon(symbols[i])+'</span><span class="tiletitle">'+safe(op)+'</span><span style="margin-left:auto;color:var(--accent)">'+icon('chevron-right')+'</span></span></button>').join('')+'</div>';
+ icons();
+}
+function modulePage(name){if(name==='Enrollments'){enrollmentMenu();return;}if(name==='Parent Follow-ups'){pfList();return;}if(name==='Franchises'){franchiseList('manage');return;}const m=modules.find(x=>x.name===name);if(!m)return;setPage(name);content.innerHTML='<button class="back" data-page="Dashboard">← Dashboard</button><div class="heading"><div><h1>'+m.name+'</h1><p class="sub">'+m.desc+'</p></div>'+(m.add?'<button class="primary" data-op="'+m.add+'" data-module="'+m.name+'">'+icon('plus')+m.add+'</button>':'')+'</div><div class="panel"><h2>Available operations</h2>'+m.ops.map(op=>'<button class="op" data-op="'+op+'" data-module="'+m.name+'">'+op+icon('chevron-right')+'</button>').join('')+'</div><div class="note">API integration pending. No live records are loaded.</div>';icons()}
 function enrollmentCandidates(data,a){
  const name=x=>String(x||'').normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');
  const parents=new Map(data.parents.map(p=>[p.id,familyParentName(p)]));
@@ -1159,7 +1168,7 @@ async function enrollmentStart(){
  }
 
  setPage('Enrollments');crumb.textContent='Add Enrollment';
- content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start" class="panel">Loading franchises…</section>';
+ content.innerHTML='<button class="back" data-page="Enrollments">← Enrollments</button><div class="heading"><h1>New enrollment</h1></div><section id="enroll-start">Loading franchises…</section>';
  const host=content.querySelector('#enroll-start'),current=session;
  const live=()=>host.isConnected&&session===current&&ensureSession();
  const button=(key,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'outline')+'" data-en="'+key+'">'+label+'</button>';
@@ -1173,7 +1182,7 @@ async function enrollmentStart(){
  }catch(e){if(live()){host.innerHTML='Could not load branches. '+button('retry','Retry');host.querySelector('button').onclick=enrollmentStart;}return;}
  function list(){
   source=null;
-  host.innerHTML='<div class="form-fields"><label class="field">Franchise<select id="en-branch">'+pfOption('','Select franchise')+branches.map(b=>pfOption(b.id,b.name+(b.training_mode?' · Training':''),branch?.id)).join('')+'</select></label><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div><div id="en-results"></div>';
+  host.innerHTML='<div class="franchise-form" style="max-width:none"><div class="form-fields" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));max-width:740px"><label class="field">Franchise<select id="en-branch">'+pfOption('','Select franchise')+branches.map(b=>pfOption(b.id,b.name+(b.training_mode?' · Training':''),branch?.id)).join('')+'</select></label><label class="field">Appointments<select id="en-days">'+pfOption(3,'Last 3 days including today',days)+pfOption(30,'Last 30 days including today',days)+'</select></label></div></div><div id="en-results" style="margin-top:12px"></div>';
   host.querySelector('#en-branch').onchange=e=>{branch=branches.find(b=>b.id===Number(e.target.value));refresh();};
   host.querySelector('#en-days').onchange=e=>{days=Number(e.target.value);refresh();};
   refresh();
@@ -1181,8 +1190,8 @@ async function enrollmentStart(){
  async function refresh(){
   const n=++ticket,box=host.querySelector('#en-results');
   items=[];
-  if(!branch){box.innerHTML='<p>Select a franchise to begin.</p>';return;}
-  box.innerHTML='<div class="franchise-top" style="margin:16px 0"><h2>Free trials &amp; visits</h2>'+button('new','+ Create New Enrollment',true)+'</div><div role="status">Loading appointments…</div>';
+  if(!branch){box.innerHTML='';return;}
+  box.innerHTML='<div class="panel"><div class="franchise-top" style="align-items:center"><h2 style="margin:0">Free trials &amp; visits</h2>'+button('new','Start without appointment')+'</div><div role="status">Loading appointments…</div></div>';
   const status=box.querySelector('[role=status]');
   try{
    const data=await requestAPI('no_enrollment_appointments?franchise_id='+branch.id+'&days='+days);
@@ -1206,7 +1215,12 @@ async function enrollmentStart(){
  function begin(a){
   ++ticket;source=a;
   const fields=[['parent_name','Parent name'],['child_name','Child name'],['phone','Mobile number'],['email','Email'],['address','Address (optional)'],['preferred_name','Preferred name']];
-  host.innerHTML='<div class="franchise-top"><h2>'+safe(branch.name)+'</h2>'+button('back','← Start over')+'</div><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'New registration · No appointment selected')+'</p><form class="franchise-form" autocomplete="off"><div class="form-fields">'+fields.map(([k,label])=>'<label class="field">'+label+'<input name="'+k+'" value="'+safe(a?.[k]||'')+'" '+(k.endsWith('_name')&&k!=='preferred_name'?'required':'')+'></label>').join('')+'</div><p>Draft only. Leaving this form discards the details. No enrollment or Ads Journey update will be saved.</p><button class="primary" type="submit">Check existing families</button></form><div role="status"></div>';
+  const field=([k,label])=>'<label class="field">'+label+'<input name="'+k+'" value="'+safe(a?.[k]||'')+'" '+(k==='parent_name'||k==='child_name'?'required':'')+'></label>';
+  const group=(title,indices)=>'<div style="min-width:0"><h2 style="font-size:15px;margin:0 0 12px">'+title+'</h2><div style="display:grid;gap:10px">'+indices.map(i=>field(fields[i])).join('')+'</div></div>';
+  host.innerHTML='<form class="franchise-form" style="max-width:1100px" autocomplete="off">'+
+   '<div class="franchise-top" style="align-items:center;padding-bottom:12px;border-bottom:1px solid var(--line)"><div><strong>'+safe(branch.name)+'</strong><p class="sub">'+(a?safe(a.kind+' · '+date(a.scheduled_for)+' · Journey #'+a.journey_id+(a.age_years!=null?' · Age at booking '+a.age_years+'y '+(a.age_months||0)+'m':'')):'No appointment selected')+'</p></div>'+button('back','← Start over')+'</div>'+
+   '<div class="form-fields" style="gap:20px">'+group('Parent details',[0,2,3])+group('Child details',[1,5,4])+'</div>'+
+   '<div class="form-actions"><button class="primary" type="submit">Check existing families</button><span class="sub">Draft only · Leaving this screen discards your entries.</span></div></form><div role="status" style="margin-top:12px"></div>';
   const form=host.querySelector('form'),status=host.querySelector('[role=status]');
   form.oninput=()=>{ticket++;status.textContent='';};
   form.onsubmit=async e=>{
