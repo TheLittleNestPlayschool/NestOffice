@@ -1464,6 +1464,19 @@ const commTime=value=>{
 };
 function commAudience(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false).map(p=>String(p.participant_type||'').toLowerCase()).concat(String(row.created_by_type||'').toLowerCase()).filter(t=>['teacher','owner','parent'].includes(t)))];}
 function commNames(row){return [...new Set((Array.isArray(row.participants)?row.participants:[]).filter(p=>p.is_active!==false&&['teacher','owner','parent'].includes(p.participant_type)).map(p=>p.name||p.participant_name||p.full_name||'').filter(Boolean))].join(', ');}
+function commViewersHtml(row){
+ const viewers=[{name:'Head Office administrators',detail:'All active Head Office accounts',icon:'headset'}];
+ if(Number(row.franchise_id)>0)viewers.push({name:(row.franchise_name||'This franchise')+' management',detail:'Active accounts at this franchise only',icon:'building-2'});
+ const seen=new Set();
+ for(const p of (Array.isArray(row.participants)?row.participants:[])){
+  if(p.is_active!==true||!['teacher','parent'].includes(p.participant_type))continue;
+  const key=p.participant_type+':'+String(p.participant_id??p.id);
+  if(seen.has(key))continue;
+  seen.add(key);
+  viewers.push({name:p.name||p.participant_name||p.full_name||commRoles[p.participant_type],detail:commRoles[p.participant_type]+' · Conversation participant',icon:'user-round'});
+ }
+ return '<div class="comm-viewers"><div class="comm-detail-heading">Who can view</div>'+viewers.map(v=>'<div class="comm-viewer"><span class="comm-person-icon">'+icon(v.icon)+'</span><div><strong>'+safe(v.name)+'</strong><span class="sub">'+safe(v.detail)+'</span></div></div>').join('')+'</div>';
+}
 function commDetailHtml(row,mayReply){
  const participants=Array.isArray(row.participants)?row.participants:[];
  const audience=participants.some(p=>p.participant_type==='admin'&&p.is_active===true);
@@ -1475,7 +1488,7 @@ function commDetailHtml(row,mayReply){
  const role=commRoles[p.participant_type]||'Participant',name=p.name||p.participant_name||p.full_name||role;
  const detail=[p.participant_type==='admin'?'Head Office · shared inbox':role,p.is_active===false?'Inactive':''].filter(Boolean).join(' · ');
  return '<div class="comm-person"><span class="comm-person-icon">'+icon(p.participant_type==='owner'?'building-2':p.participant_type==='admin'?'headset':'user-round')+'</span><div><strong>'+safe(name)+'</strong><span class="sub">'+safe(detail)+'</span></div></div>';
- }).join(''):'<p class="sub">No participants found.</p>');
+ }).join(''):'<p class="sub">No participants found.</p>')+commViewersHtml(row);
 }
 function communicationsPage(){
  setPage('Communications');
@@ -1520,6 +1533,11 @@ function communicationsPage(){
  '#nestoffice .comm-person{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid var(--line)}'+
  '#nestoffice .comm-person>div{flex:1;min-width:0}'+
  '#nestoffice .comm-person-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--soft);color:var(--accent);flex:none}'+
+ '#nestoffice .comm-viewers{margin-top:20px}'+
+ '#nestoffice .comm-viewer{display:flex;align-items:center;gap:9px;padding:8px 0;border-bottom:1px solid var(--line)}'+
+ '#nestoffice .comm-viewer>div{flex:1;min-width:0}'+
+ '#nestoffice .comm-viewer strong{display:block;font-weight:650;font-size:13px;overflow-wrap:anywhere}'+
+ '#nestoffice .comm-viewer .sub{display:block;font-size:12px}'+
  '@media(max-width:1280px){#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(260px,320px) minmax(0,1fr)}#nestoffice #comm-workspace.comm-open .comm-details{display:none}}'+
  '@media(max-width:900px){#nestoffice .comm-msg{max-width:min(88%,48ch)}#nestoffice #comm-workspace,#nestoffice #comm-workspace.comm-open{grid-template-columns:minmax(0,1fr);height:calc(100dvh - 118px);min-height:380px}#nestoffice .comm-sidebar{border-right:0}#nestoffice #comm-workspace:not(.comm-open) .comm-thread,#nestoffice #comm-workspace.comm-open .comm-sidebar{display:none}#nestoffice #comm-mobile-back{display:inline-flex;margin-bottom:4px}}'+
  '</style><div class="comm-sidebar"><div class="comm-controls"><div class="comm-categories" aria-label="Conversation type">'+[['all','All'],['teacher','Teachers'],['owner','Franchisees'],['parent','Parents']].map(([id,label])=>'<button type="button" data-comm-role="'+id+'" aria-pressed="'+(id==='all')+'">'+label+'</button>').join('')+'</div><input id="comm-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off"><select id="comm-branch" aria-label="Filter by franchise"><option value="">All franchises</option></select><p class="sub" id="comm-count" role="status">Loading conversations…</p></div><div id="comm-list" class="comm-list"></div></div>'+
