@@ -416,3 +416,23 @@ html,body{margin:0;min-height:100%;background:light-dark(#edf1f3,#172329);color-
  #nestoffice aside:not(.open) .sidebar-account{display:none}
  #nestoffice aside.open .sidebar-account{display:block;margin-top:0}
 }
+
+
+/* Forest frame around the selected workspace. */
+#nestoffice .shell:has(.sidebar-account){background:var(--nav-bg)}
+#nestoffice .shell:has(.sidebar-account)>main{background:var(--bg);border-radius:12px;min-width:0;min-height:0}
+#nestoffice aside:has(.sidebar-account){border-right:0;z-index:2}
+@media(min-width:531px){
+ #nestoffice .shell:has(.sidebar-account){height:100dvh;min-height:100dvh;grid-template-rows:minmax(0,1fr)}
+ #nestoffice .shell:has(.sidebar-account)>main{margin:9px 9px 9px 0;overflow:auto;overscroll-behavior:contain}
+ #nestoffice .shell:has(.sidebar-account)>main>.content{padding-left:26px}
+ #nestoffice .shell:has(.sidebar-account) main #comm-workspace{height:calc(100dvh - 98px)}
+}
+@media(min-width:531px) and (min-height:700px){
+ #nestoffice aside:has(.sidebar-account) nav{overflow:visible;padding-right:0;margin-right:0}
+ #nestoffice aside:has(.sidebar-account) .nav.active::after{right:-28px;border-top:12px solid transparent;border-bottom:12px solid transparent;border-left:28px solid var(--nav-active);z-index:3}
+}
+@media(max-width:530px){
+ #nestoffice .shell:has(.sidebar-account)>main{margin:0 7px 7px;min-height:calc(100dvh - 72px)}
+ #nestoffice aside:has(.sidebar-account) .nav.active::after{right:-8px}
+}
